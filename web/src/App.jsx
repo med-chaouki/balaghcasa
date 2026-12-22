@@ -4,6 +4,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import AuthForm from './components/AuthForm.jsx'
 import Dashboard from './components/Dashboard.jsx'
+import MyReports from './components/MyReports.jsx'
 import ReportMarkers from './components/ReportMarkers.jsx'
 import ReportSheet from './components/ReportSheet.jsx'
 import { escapeHtml, REPORT_STATUS_META, REPORT_STATUS_ORDER } from './lib/reportStatus.js'
@@ -61,6 +62,7 @@ function getViewFromPath() {
   if (path === '/login') return 'login'
   if (path === '/register') return 'register'
   if (path === '/dashboard' || path.startsWith('/dashboard/')) return 'dashboard'
+  if (path === '/mes-signalements' || path.startsWith('/mes-signalements/')) return 'myReports'
   return 'map'
 }
 
@@ -97,6 +99,7 @@ function App() {
   const [authChecked, setAuthChecked] = useState(false)
   const [pendingReportAfterLogin, setPendingReportAfterLogin] = useState(false)
   const [pendingDashboardAfterLogin, setPendingDashboardAfterLogin] = useState(false)
+  const [pendingMyReportsAfterLogin, setPendingMyReportsAfterLogin] = useState(false)
 
   const [arrondissements, setArrondissements] = useState(null)
   const [categories, setCategories] = useState([])
@@ -129,7 +132,9 @@ function App() {
           ? '/register'
           : nextView === 'dashboard'
             ? '/dashboard'
-            : '/'
+            : nextView === 'myReports'
+              ? '/mes-signalements'
+              : '/'
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath)
     }
@@ -296,8 +301,15 @@ function App() {
       setUser(nextUser)
       if (pendingDashboardAfterLogin) {
         setPendingDashboardAfterLogin(false)
+        setPendingMyReportsAfterLogin(false)
         setPendingReportAfterLogin(false)
         navigate('dashboard')
+        return
+      }
+      if (pendingMyReportsAfterLogin) {
+        setPendingMyReportsAfterLogin(false)
+        setPendingReportAfterLogin(false)
+        navigate('myReports')
         return
       }
       navigate('map')
@@ -308,7 +320,7 @@ function App() {
         setGpsError(null)
       }
     },
-    [navigate, pendingDashboardAfterLogin, pendingReportAfterLogin]
+    [navigate, pendingDashboardAfterLogin, pendingMyReportsAfterLogin, pendingReportAfterLogin]
   )
 
   const handleLogout = useCallback(async () => {
@@ -325,7 +337,8 @@ function App() {
       setReportPin(null)
       setReportLocateState({ status: 'idle' })
       setPendingDashboardAfterLogin(false)
-      if (view === 'dashboard') {
+      setPendingMyReportsAfterLogin(false)
+      if (view === 'dashboard' || view === 'myReports') {
         navigate('map')
       }
     }
@@ -456,13 +469,22 @@ function App() {
         </div>
 
         <nav className="banner-actions" aria-label="Navigation et compte">
-          {view === 'dashboard' && (
+          {(view === 'dashboard' || view === 'myReports') && (
             <button
               type="button"
               className="nav-btn"
               onClick={() => navigate('map')}
             >
               Carte
+            </button>
+          )}
+          {user && (
+            <button
+              type="button"
+              className={`nav-btn${view === 'myReports' ? ' nav-btn-active' : ''}`}
+              onClick={() => navigate('myReports')}
+            >
+              Mes signalements
             </button>
           )}
           {canAccessDashboard && (
@@ -513,9 +535,55 @@ function App() {
           onCancel={() => {
             setPendingReportAfterLogin(false)
             setPendingDashboardAfterLogin(false)
+            setPendingMyReportsAfterLogin(false)
             navigate('map')
           }}
         />
+      ) : view === 'myReports' ? (
+        !authChecked ? (
+          <main className="dash-guard-page">
+            <div className="dash-guard-card">
+              <p>Vérification de votre session…</p>
+            </div>
+          </main>
+        ) : !user || !accessToken ? (
+          <main className="dash-guard-page">
+            <div className="dash-guard-card">
+              <h1>Mes signalements</h1>
+              <p>Connectez-vous pour suivre l’avancement de vos signalements.</p>
+              <div className="dash-guard-actions">
+                <button
+                  type="button"
+                  className="auth-submit"
+                  onClick={() => {
+                    setPendingMyReportsAfterLogin(true)
+                    navigate('login')
+                  }}
+                >
+                  Se connecter
+                </button>
+                <button
+                  type="button"
+                  className="report-btn-secondary"
+                  onClick={() => navigate('map')}
+                >
+                  Retour à la carte
+                </button>
+              </div>
+            </div>
+          </main>
+        ) : (
+          <MyReports
+            accessToken={accessToken}
+            onRequireLogin={() => {
+              setAccessToken(null)
+              setUser(null)
+              setPendingMyReportsAfterLogin(true)
+              navigate('login')
+            }}
+            onPublicDataChanged={handleReportSubmitted}
+          />
+        )
       ) : view === 'dashboard' ? (
         !authChecked ? (
           <main className="dash-guard-page">

@@ -364,6 +364,7 @@
   .banner-actions {
     width: 100%;
     justify-content: flex-end;
+    flex-wrap: wrap;
   }
 
   .user-pill {
@@ -1380,6 +1381,15 @@
 .dash-photo-tag.approved {
   background: #d1fae5;
   color: #065f46;
+}
+
+.dash-photo-privacy-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #92400e;
+  background: #fef3c7;
+  border-radius: 0.45rem;
+  padding: 0.45rem 0.65rem;
 }
 
 .dash-pagination {

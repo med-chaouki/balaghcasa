@@ -9,6 +9,7 @@ import authRouter from './routes/auth.js'
 import uploadsRouter from './routes/uploads.js'
 import reportsRouter from './routes/reports.js'
 import dashboardRouter from './routes/dashboard.js'
+import myReportsRouter from './routes/myReports.js'
 
 const app = express()
 
@@ -24,6 +25,7 @@ app.use('/api', authRouter)
 app.use('/api', uploadsRouter)
 app.use('/api', reportsRouter)
 app.use('/api', dashboardRouter)
+app.use('/api', myReportsRouter)
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' })
