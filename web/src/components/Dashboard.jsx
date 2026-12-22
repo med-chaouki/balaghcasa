@@ -1,30 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import HeatMapPanel from './HeatMapPanel.jsx'
 import {
+  getLocalizedCategoryName,
+  getLocalizedField,
+  isDefaultHistoryNote,
+  translateApiError,
+  translateDefaultHistoryNote,
+} from '../i18n.js'
+import {
   ALLOWED_STATUS_TRANSITIONS,
-  formatDateFr,
+  formatDate,
   getStatusMeta,
   NOTE_REQUIRED_STATUSES,
   OPEN_STATUSES_PARAM,
-  REPORT_STATUS_META,
   REPORT_STATUS_ORDER,
 } from '../lib/reportStatus.js'
 
 const PAGE_LIMIT = 20
-
-const ROLE_LABELS = {
-  citizen: 'Citoyen',
-  agent: 'Agent',
-  admin: 'Admin',
-}
-
-const TRANSITION_BUTTON_LABELS = {
-  acknowledged: 'Prendre en compte',
-  in_progress: 'Passer en cours',
-  resolved: 'Marquer résolu',
-  rejected: 'Rejeter',
-  duplicate: 'Marquer doublon',
-}
 
 const TRANSITION_BUTTON_TONE = {
   acknowledged: 'warn',
@@ -59,16 +52,6 @@ function buildQueryParams(filters, isAgent, extra = {}) {
   return params
 }
 
-function formatMedianDays(value) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) {
-    return '—'
-  }
-  return `${Number(value).toLocaleString('fr-FR', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 1,
-  })} j`
-}
-
 export default function Dashboard({
   accessToken,
   user,
@@ -77,12 +60,16 @@ export default function Dashboard({
   onRequireLogin,
   onPublicDataChanged,
 }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language === 'ar' ? 'ar' : 'fr'
+  const numberLocale = lang === 'ar' ? 'ar-MA' : 'fr-FR'
+
   const isAgent = user?.role === 'agent'
   const isAdmin = user?.role === 'admin'
 
   const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState('list') // 'list' | 'heat'
+  const [activeTab, setActiveTab] = useState('list')
   const [page, setPage] = useState(1)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -113,6 +100,20 @@ export default function Dashboard({
 
   const noteTextareaRef = useRef(null)
 
+  const formatMedianDays = useCallback(
+    (value) => {
+      if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+        return '—'
+      }
+      const formatted = Number(value).toLocaleString(numberLocale, {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 1,
+      })
+      return t('common.daysShort', { value: formatted })
+    },
+    [numberLocale, t]
+  )
+
   const arrondissementOptions = useMemo(() => {
     const features = arrondissements?.features || []
     return features
@@ -122,16 +123,23 @@ export default function Dashboard({
         name_ar: f.properties?.name_ar || '',
       }))
       .filter((a) => a.id !== undefined && a.id !== null)
-      .sort((a, b) => a.name_fr.localeCompare(b.name_fr, 'fr'))
-  }, [arrondissements])
+      .sort((a, b) =>
+        getLocalizedField(a, 'name', lang).localeCompare(
+          getLocalizedField(b, 'name', lang),
+          lang
+        )
+      )
+  }, [arrondissements, lang])
 
   const agentArrondissementName = useMemo(() => {
     if (!isAgent) return null
     const match = arrondissementOptions.find(
       (a) => String(a.id) === String(user?.arrondissement_id)
     )
-    return match?.name_fr || user?.arrondissement_name_fr || `Arrondissement #${user?.arrondissement_id}`
-  }, [isAgent, arrondissementOptions, user])
+    if (match) return getLocalizedField(match, 'name', lang)
+    const fromUser = getLocalizedField(user, 'arrondissement_name', lang)
+    return fromUser || t('dashboard.arrondissementFallback', { id: user?.arrondissement_id })
+  }, [isAgent, arrondissementOptions, user, lang, t])
 
   const activeFilterCount = useMemo(() => {
     let count = 0
@@ -159,7 +167,6 @@ export default function Dashboard({
     [onRequireLogin]
   )
 
-  // Fetch paginated report list.
   useEffect(() => {
     if (!accessToken) return
     const controller = new AbortController()
@@ -174,7 +181,7 @@ export default function Dashboard({
       .then(async (res) => {
         if (handleAuthStatus(res.status)) return null
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`)
+        if (!res.ok) throw new Error(body.error || '')
         return body
       })
       .then((data) => {
@@ -183,16 +190,15 @@ export default function Dashboard({
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setListError(err.message || 'Impossible de charger les signalements.')
+        setListError(translateApiError(err.message, t, 'dashboard.listLoadError'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setListLoading(false)
       })
 
     return () => controller.abort()
-  }, [accessToken, authHeaders, filters, isAgent, page, reloadTick, handleAuthStatus])
+  }, [accessToken, authHeaders, filters, isAgent, page, reloadTick, handleAuthStatus, t])
 
-  // Fetch stats & heatmap points whenever filters change or data refreshes.
   useEffect(() => {
     if (!accessToken) return
     const controller = new AbortController()
@@ -208,7 +214,7 @@ export default function Dashboard({
       .then(async (res) => {
         if (handleAuthStatus(res.status)) return null
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`)
+        if (!res.ok) throw new Error(body.error || '')
         return body
       })
       .then((data) => {
@@ -216,7 +222,7 @@ export default function Dashboard({
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setStatsError(err.message || 'Erreur lors du chargement des statistiques.')
+        setStatsError(translateApiError(err.message, t, 'dashboard.statsLoadError'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setStatsLoading(false)
@@ -231,7 +237,7 @@ export default function Dashboard({
       .then(async (res) => {
         if (handleAuthStatus(res.status)) return null
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`)
+        if (!res.ok) throw new Error(body.error || '')
         return body
       })
       .then((data) => {
@@ -239,16 +245,15 @@ export default function Dashboard({
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setHeatError(err.message || 'Erreur lors du chargement de la carte thermique.')
+        setHeatError(translateApiError(err.message, t, 'heat.loadError'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setHeatLoading(false)
       })
 
     return () => controller.abort()
-  }, [accessToken, authHeaders, filters, isAgent, reloadTick, handleAuthStatus])
+  }, [accessToken, authHeaders, filters, isAgent, reloadTick, handleAuthStatus, t])
 
-  // Fetch selected report detail with full history.
   useEffect(() => {
     if (!accessToken || !selectedId) {
       setDetail(null)
@@ -268,7 +273,7 @@ export default function Dashboard({
       .then(async (res) => {
         if (handleAuthStatus(res.status)) return null
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`)
+        if (!res.ok) throw new Error(body.error || '')
         return body
       })
       .then((data) => {
@@ -276,14 +281,14 @@ export default function Dashboard({
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setDetailError(err.message || 'Impossible de charger le détail du signalement.')
+        setDetailError(translateApiError(err.message, t, 'dashboard.detailLoadError'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setDetailLoading(false)
       })
 
     return () => controller.abort()
-  }, [accessToken, authHeaders, selectedId, handleAuthStatus])
+  }, [accessToken, authHeaders, selectedId, handleAuthStatus, t])
 
   const updateFilter = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
@@ -324,40 +329,38 @@ export default function Dashboard({
 
         const body = await res.json().catch(() => ({}))
         if (!res.ok) {
-          setActionError(body.error || 'La mise à jour a échoué.')
+          setActionError(translateApiError(body.error, t, 'dashboard.updateError'))
           return
         }
 
         setDetail(body)
         if (payload.note) setNoteInput('')
-        setActionSuccess(successMsg || 'Signalement mis à jour.')
-        setReloadTick((t) => t + 1)
+        setActionSuccess(successMsg || t('dashboard.updateSuccess'))
+        setReloadTick((tick) => tick + 1)
         if (onPublicDataChanged) onPublicDataChanged()
       } catch {
-        setActionError('Impossible de contacter le serveur.')
+        setActionError(t('common.networkError'))
       } finally {
         setActionPending(false)
       }
     },
-    [selectedId, accessToken, authHeaders, handleAuthStatus, onPublicDataChanged]
+    [selectedId, accessToken, authHeaders, handleAuthStatus, onPublicDataChanged, t]
   )
 
   const handleTransitionClick = useCallback(
     (nextStatus) => {
       const trimmedNote = noteInput.trim()
       if (NOTE_REQUIRED_STATUSES.has(nextStatus) && !trimmedNote) {
-        setActionError(
-          'Une note est obligatoire pour marquer ce signalement comme rejeté ou doublon.'
-        )
+        setActionError(t('dashboard.noteRequiredStatus'))
         noteTextareaRef.current?.focus()
         return
       }
       const payload = { status: nextStatus }
       if (trimmedNote) payload.note = trimmedNote
-      const label = getStatusMeta(nextStatus).label
-      handlePatch(payload, `Statut mis à jour : ${label}.`)
+      const label = getStatusMeta(nextStatus, t).label
+      handlePatch(payload, t('dashboard.statusUpdated', { status: label }))
     },
-    [noteInput, handlePatch]
+    [noteInput, handlePatch, t]
   )
 
   const handleAddNote = useCallback(
@@ -365,13 +368,13 @@ export default function Dashboard({
       event.preventDefault()
       const trimmedNote = noteInput.trim()
       if (!trimmedNote) {
-        setActionError('Veuillez saisir une note avant d’enregistrer.')
+        setActionError(t('dashboard.noteRequiredAdd'))
         noteTextareaRef.current?.focus()
         return
       }
-      handlePatch({ note: trimmedNote }, 'Note ajoutée à l’historique.')
+      handlePatch({ note: trimmedNote }, t('dashboard.noteAdded'))
     },
-    [noteInput, handlePatch]
+    [noteInput, handlePatch, t]
   )
 
   const handlePhotoApproval = useCallback(
@@ -381,10 +384,10 @@ export default function Dashboard({
       if (trimmedNote) payload.note = trimmedNote
       handlePatch(
         payload,
-        approved ? 'Photo approuvée (visible sur la carte).' : 'Photo masquée de la carte publique.'
+        approved ? t('dashboard.photoApprovedSuccess') : t('dashboard.photoHiddenSuccess')
       )
     },
-    [noteInput, handlePatch]
+    [noteInput, handlePatch, t]
   )
 
   const { items, pagination } = reportsData
@@ -398,52 +401,53 @@ export default function Dashboard({
     <main className="dash-page">
       <div className="dash-header-row">
         <div className="dash-title-group">
-          <h1 className="dash-title">Tableau de bord</h1>
+          <h1 className="dash-title">{t('dashboard.title')}</h1>
           <span className="dash-scope-badge">
-            {isAgent ? `Arrondissement : ${agentArrondissementName}` : 'Tous les arrondissements'}
+            {isAgent
+              ? t('dashboard.scopeAgent', { name: agentArrondissementName })
+              : t('dashboard.scopeAll')}
           </span>
         </div>
 
         <button
           type="button"
           className="dash-refresh-btn"
-          onClick={() => setReloadTick((t) => t + 1)}
+          onClick={() => setReloadTick((tick) => tick + 1)}
           disabled={listLoading || statsLoading}
         >
-          Actualiser
+          {t('common.refresh')}
         </button>
       </div>
 
-      {/* KPI counts */}
-      <section className="dash-stats-grid" aria-label="Statistiques des signalements">
+      <section className="dash-stats-grid" aria-label={t('dashboard.statsAria')}>
         <div className="dash-stat-card">
-          <span className="dash-stat-label">Total</span>
+          <span className="dash-stat-label">{t('dashboard.statTotal')}</span>
           <strong className="dash-stat-value">{statsLoading ? '…' : stats?.total ?? 0}</strong>
         </div>
         <div className="dash-stat-card dash-stat-new">
-          <span className="dash-stat-label">Nouveaux</span>
+          <span className="dash-stat-label">{t('dashboard.statNew')}</span>
           <strong className="dash-stat-value">{statsLoading ? '…' : byStatus.new ?? 0}</strong>
         </div>
         <div className="dash-stat-card dash-stat-ack">
-          <span className="dash-stat-label">Pris en compte</span>
+          <span className="dash-stat-label">{t('dashboard.statAcknowledged')}</span>
           <strong className="dash-stat-value">
             {statsLoading ? '…' : byStatus.acknowledged ?? 0}
           </strong>
         </div>
         <div className="dash-stat-card dash-stat-prog">
-          <span className="dash-stat-label">En cours</span>
+          <span className="dash-stat-label">{t('dashboard.statInProgress')}</span>
           <strong className="dash-stat-value">
             {statsLoading ? '…' : byStatus.in_progress ?? 0}
           </strong>
         </div>
         <div className="dash-stat-card dash-stat-res">
-          <span className="dash-stat-label">Résolus</span>
+          <span className="dash-stat-label">{t('dashboard.statResolved')}</span>
           <strong className="dash-stat-value">
             {statsLoading ? '…' : byStatus.resolved ?? 0}
           </strong>
         </div>
         <div className="dash-stat-card dash-stat-median">
-          <span className="dash-stat-label">Délai médian</span>
+          <span className="dash-stat-label">{t('dashboard.statMedian')}</span>
           <strong className="dash-stat-value">
             {statsLoading ? '…' : formatMedianDays(stats?.median_days_to_resolve)}
           </strong>
@@ -459,21 +463,22 @@ export default function Dashboard({
       {!statsLoading && stats && (
         <div className="dash-secondary-counts">
           <span>
-            Ouverts : <strong>{stats.open_count ?? 0}</strong>
+            {t('dashboard.secondaryOpen')} <strong>{stats.open_count ?? 0}</strong>
           </span>
           <span>
-            Rejetés : <strong>{byStatus.rejected ?? 0}</strong>
+            {t('dashboard.secondaryRejected')} <strong>{byStatus.rejected ?? 0}</strong>
           </span>
           <span>
-            Doublons : <strong>{byStatus.duplicate ?? 0}</strong>
+            {t('dashboard.secondaryDuplicate')} <strong>{byStatus.duplicate ?? 0}</strong>
           </span>
         </div>
       )}
 
-      {/* Admin arrondissement breakdown */}
       {isAdmin && Array.isArray(stats?.by_arrondissement) && stats.by_arrondissement.length > 0 && (
         <details className="dash-arr-breakdown">
-          <summary>Répartition par arrondissement ({stats.by_arrondissement.length})</summary>
+          <summary>
+            {t('dashboard.arrBreakdownTitle', { count: stats.by_arrondissement.length })}
+          </summary>
           <div className="dash-arr-chips">
             {stats.by_arrondissement.map((row) => {
               const active = String(filters.arrondissement) === String(row.arrondissement_id)
@@ -486,9 +491,14 @@ export default function Dashboard({
                     updateFilter('arrondissement', active ? '' : String(row.arrondissement_id))
                   }
                 >
-                  <span className="dash-arr-chip-name">{row.name_fr}</span>
+                  <span className="dash-arr-chip-name">
+                    {getLocalizedField(row, 'name', lang)}
+                  </span>
                   <span className="dash-arr-chip-counts">
-                    {row.total} total · {row.open_count} ouverts
+                    {t('dashboard.arrChipCounts', {
+                      total: row.total,
+                      open: row.open_count,
+                    })}
                   </span>
                 </button>
               )
@@ -497,8 +507,7 @@ export default function Dashboard({
         </details>
       )}
 
-      {/* Filters */}
-      <section className="dash-filters-wrapper" aria-label="Filtres">
+      <section className="dash-filters-wrapper" aria-label={t('dashboard.filtersAria')}>
         <div className="dash-filters-mobile-bar">
           <button
             type="button"
@@ -506,19 +515,19 @@ export default function Dashboard({
             onClick={() => setFiltersOpen((o) => !o)}
             aria-expanded={filtersOpen}
           >
-            {filtersOpen ? 'Masquer les filtres' : 'Filtres'}
+            {filtersOpen ? t('dashboard.filtersHide') : t('dashboard.filtersShow')}
             {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
           </button>
           {activeFilterCount > 0 && (
             <button type="button" className="dash-link-btn" onClick={resetFilters}>
-              Réinitialiser
+              {t('dashboard.filtersReset')}
             </button>
           )}
         </div>
 
         <div className={`dash-filters-grid${filtersOpen ? ' open' : ''}`}>
           <label className="dash-filter-field">
-            Arrondissement
+            {t('dashboard.filterArrondissement')}
             <select
               className="dash-input"
               value={isAgent ? String(user?.arrondissement_id ?? '') : filters.arrondissement}
@@ -531,10 +540,10 @@ export default function Dashboard({
                 </option>
               ) : (
                 <>
-                  <option value="">Tous</option>
+                  <option value="">{t('dashboard.filterAllM')}</option>
                   {arrondissementOptions.map((a) => (
                     <option key={a.id} value={String(a.id)}>
-                      {a.name_fr}
+                      {getLocalizedField(a, 'name', lang)}
                     </option>
                   ))}
                 </>
@@ -543,43 +552,44 @@ export default function Dashboard({
           </label>
 
           <label className="dash-filter-field">
-            Catégorie
+            {t('dashboard.filterCategory')}
             <select
               className="dash-input"
               value={filters.category}
               onChange={(e) => updateFilter('category', e.target.value)}
             >
-              <option value="">Toutes</option>
+              <option value="">{t('dashboard.filterAllF')}</option>
               {categories.map((cat) => (
                 <option key={cat.id} value={cat.code}>
-                  {cat.name_fr}
+                  {getLocalizedCategoryName(cat, lang, t)}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="dash-filter-field">
-            Statut
+            {t('dashboard.filterStatus')}
             <select
               className="dash-input"
               value={filters.status}
               onChange={(e) => updateFilter('status', e.target.value)}
             >
-              <option value="">Tous</option>
-              <option value={OPEN_STATUSES_PARAM}>Ouverts uniquement</option>
+              <option value="">{t('dashboard.filterAllM')}</option>
+              <option value={OPEN_STATUSES_PARAM}>{t('dashboard.filterOpenOnly')}</option>
               {REPORT_STATUS_ORDER.map((statusKey) => (
                 <option key={statusKey} value={statusKey}>
-                  {REPORT_STATUS_META[statusKey].label}
+                  {t(`statuses.${statusKey}`)}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="dash-filter-field">
-            Du
+            {t('dashboard.filterFrom')}
             <input
               type="date"
               className="dash-input"
+              dir="ltr"
               value={filters.from}
               max={filters.to || undefined}
               onChange={(e) => updateFilter('from', e.target.value)}
@@ -587,10 +597,11 @@ export default function Dashboard({
           </label>
 
           <label className="dash-filter-field">
-            Au
+            {t('dashboard.filterTo')}
             <input
               type="date"
               className="dash-input"
+              dir="ltr"
               value={filters.to}
               min={filters.from || undefined}
               onChange={(e) => updateFilter('to', e.target.value)}
@@ -604,14 +615,13 @@ export default function Dashboard({
               onClick={resetFilters}
               disabled={activeFilterCount === 0}
             >
-              Réinitialiser
+              {t('dashboard.filtersReset')}
             </button>
           </div>
         </div>
       </section>
 
-      {/* Main tabs: List vs Heatmap */}
-      <div className="dash-tabs" role="tablist" aria-label="Vue du tableau de bord">
+      <div className="dash-tabs" role="tablist" aria-label={t('dashboard.viewTabsAria')}>
         <button
           type="button"
           role="tab"
@@ -619,7 +629,7 @@ export default function Dashboard({
           className={`dash-tab${activeTab === 'list' ? ' active' : ''}`}
           onClick={() => setActiveTab('list')}
         >
-          Signalements ({pagination.total})
+          {t('dashboard.tabList', { count: pagination.total })}
         </button>
         <button
           type="button"
@@ -628,7 +638,7 @@ export default function Dashboard({
           className={`dash-tab${activeTab === 'heat' ? ' active' : ''}`}
           onClick={() => setActiveTab('heat')}
         >
-          Carte thermique
+          {t('dashboard.tabHeat')}
         </button>
       </div>
 
@@ -642,11 +652,8 @@ export default function Dashboard({
         />
       ) : (
         <div className={`dash-workspace${selectedId ? ' has-selection' : ''}`}>
-          {/* Report list */}
-          <section className="dash-list-pane" aria-label="Liste des signalements">
-            <div className="dash-list-meta">
-              Tri : ouverts les plus anciens en premier
-            </div>
+          <section className="dash-list-pane" aria-label={t('dashboard.listAria')}>
+            <div className="dash-list-meta">{t('dashboard.sortNote')}</div>
 
             {listError && (
               <div className="dash-error" role="alert">
@@ -655,13 +662,13 @@ export default function Dashboard({
             )}
 
             {listLoading ? (
-              <div className="dash-empty">Chargement des signalements…</div>
+              <div className="dash-empty">{t('dashboard.listLoading')}</div>
             ) : items.length === 0 ? (
-              <div className="dash-empty">Aucun signalement ne correspond à ces filtres.</div>
+              <div className="dash-empty">{t('dashboard.listEmpty')}</div>
             ) : (
               <ul className="dash-report-list">
                 {items.map((report) => {
-                  const meta = getStatusMeta(report.status)
+                  const meta = getStatusMeta(report.status, t)
                   const isSelected = report.id === selectedId
                   return (
                     <li key={report.id}>
@@ -678,19 +685,27 @@ export default function Dashboard({
                             {meta.label}
                           </span>
                           <span className="dash-report-date">
-                            {formatDateFr(report.created_at)}
+                            {formatDate(report.created_at, lang)}
                           </span>
                         </div>
-                        <div className="dash-report-cat">{report.category_name_fr}</div>
-                        <div className="dash-report-arr">{report.arrondissement_name_fr}</div>
+                        <div className="dash-report-cat">
+                          {getLocalizedCategoryName(report, lang, t)}
+                        </div>
+                        <div className="dash-report-arr">
+                          {getLocalizedField(report, 'arrondissement_name', lang)}
+                        </div>
                         {report.description && (
-                          <p className="dash-report-desc">{report.description}</p>
+                          <p className="dash-report-desc" dir="auto">
+                            {report.description}
+                          </p>
                         )}
                         {report.photo_url && (
                           <span
                             className={`dash-photo-tag${report.photo_approved ? ' approved' : ''}`}
                           >
-                            {report.photo_approved ? 'Photo approuvée' : 'Photo à valider'}
+                            {report.photo_approved
+                              ? t('dashboard.photoTagApproved')
+                              : t('dashboard.photoTagPending')}
                           </span>
                         )}
                       </button>
@@ -701,17 +716,20 @@ export default function Dashboard({
             )}
 
             {pagination.totalPages > 1 && (
-              <nav className="dash-pagination" aria-label="Pagination">
+              <nav className="dash-pagination" aria-label={t('myReports.paginationAria')}>
                 <button
                   type="button"
                   className="dash-page-btn"
                   disabled={pagination.page <= 1 || listLoading}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                 >
-                  ← Précédent
+                  <span className="dir-arrow" aria-hidden="true">←</span> {t('common.previous')}
                 </button>
                 <span className="dash-page-info">
-                  Page {pagination.page} / {pagination.totalPages}
+                  {t('common.pageOf', {
+                    page: pagination.page,
+                    totalPages: pagination.totalPages,
+                  })}
                 </span>
                 <button
                   type="button"
@@ -719,18 +737,16 @@ export default function Dashboard({
                   disabled={pagination.page >= pagination.totalPages || listLoading}
                   onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
                 >
-                  Suivant →
+                  {t('common.next')} <span className="dir-arrow" aria-hidden="true">→</span>
                 </button>
               </nav>
             )}
           </section>
 
-          {/* Detail panel */}
-          <aside className="dash-detail-pane" aria-label="Détail du signalement">
+          <aside className="dash-detail-pane" aria-label={t('dashboard.detailAria')}>
             {!selectedId ? (
               <div className="dash-detail-placeholder">
-                Sélectionnez un signalement dans la liste pour afficher les détails, la photo,
-                modifier le statut et consulter l’historique.
+                {t('dashboard.detailPlaceholder')}
               </div>
             ) : (
               <div className="dash-detail-card">
@@ -739,7 +755,7 @@ export default function Dashboard({
                   className="dash-detail-back"
                   onClick={() => setSelectedId(null)}
                 >
-                  ← Retour à la liste
+                  <span className="dir-arrow" aria-hidden="true">←</span> {t('common.backToList')}
                 </button>
 
                 {detailError && (
@@ -753,48 +769,51 @@ export default function Dashboard({
                     <div className="dash-detail-header">
                       <span
                         className="report-status-badge"
-                        style={{ background: getStatusMeta(detail.status).color }}
+                        style={{ background: getStatusMeta(detail.status, t).color }}
                       >
-                        {getStatusMeta(detail.status).label}
+                        {getStatusMeta(detail.status, t).label}
                       </span>
-                      <span className="dash-detail-id" title={detail.id}>
+                      <span className="dash-detail-id" dir="ltr" title={detail.id}>
                         #{detail.id.slice(0, 8)}
                       </span>
                     </div>
 
-                    <h2 className="dash-detail-title">{detail.category_name_fr}</h2>
+                    <h2 className="dash-detail-title">
+                      {getLocalizedCategoryName(detail, lang, t)}
+                    </h2>
                     <div className="dash-detail-sub">
-                      <span>{detail.arrondissement_name_fr}</span>
+                      <span>{getLocalizedField(detail, 'arrondissement_name', lang)}</span>
                       <span>·</span>
-                      <span>{formatDateFr(detail.created_at)}</span>
+                      <span>{formatDate(detail.created_at, lang)}</span>
                     </div>
-                    <div className="dash-detail-coords">
+                    <div className="dash-detail-coords" dir="ltr">
                       {Number(detail.lat).toFixed(5)}, {Number(detail.lng).toFixed(5)}
                     </div>
 
                     {detail.description ? (
-                      <p className="dash-detail-desc">{detail.description}</p>
+                      <p className="dash-detail-desc" dir="auto">
+                        {detail.description}
+                      </p>
                     ) : (
-                      <p className="dash-detail-desc muted">Aucune description fournie.</p>
+                      <p className="dash-detail-desc muted">{t('common.noDescription')}</p>
                     )}
 
-                    {/* Photo moderation */}
                     {detail.photo_url && (
                       <section className="dash-section">
                         <div className="dash-section-head">
-                          <h3>Photo</h3>
+                          <h3>{t('dashboard.photoHeading')}</h3>
                           <span
                             className={`dash-photo-tag${detail.photo_approved ? ' approved' : ''}`}
                           >
                             {detail.photo_approved
-                              ? 'Approuvée (publique)'
-                              : 'Masquée (en attente)'}
+                              ? t('dashboard.photoApprovedBadge')
+                              : t('dashboard.photoHiddenBadge')}
                           </span>
                         </div>
                         <a href={detail.photo_url} target="_blank" rel="noopener noreferrer">
                           <img
                             src={detail.photo_url}
-                            alt="Photo du signalement"
+                            alt={t('common.photoAlt')}
                             className="dash-detail-photo"
                           />
                         </a>
@@ -805,7 +824,7 @@ export default function Dashboard({
                             disabled={actionPending || detail.photo_approved}
                             onClick={() => handlePhotoApproval(true)}
                           >
-                            Approuver la photo
+                            {t('dashboard.approvePhoto')}
                           </button>
                           <button
                             type="button"
@@ -813,15 +832,14 @@ export default function Dashboard({
                             disabled={actionPending || !detail.photo_approved}
                             onClick={() => handlePhotoApproval(false)}
                           >
-                            Masquer la photo
+                            {t('dashboard.hidePhoto')}
                           </button>
                         </div>
                       </section>
                     )}
 
-                    {/* Status actions & Note */}
                     <section className="dash-section">
-                      <h3>Actions et statut</h3>
+                      <h3>{t('dashboard.actionsHeading')}</h3>
 
                       {actionError && (
                         <div className="dash-error" role="alert">
@@ -836,15 +854,16 @@ export default function Dashboard({
 
                       <form onSubmit={handleAddNote} className="dash-note-form">
                         <label className="dash-filter-field">
-                          Note (obligatoire pour rejeter ou marquer doublon)
+                          {t('dashboard.noteLabel')}
                           <textarea
                             ref={noteTextareaRef}
                             className="dash-input dash-textarea"
+                            dir="auto"
                             rows={3}
                             maxLength={1000}
                             value={noteInput}
                             onChange={(e) => setNoteInput(e.target.value)}
-                            placeholder="Saisissez un commentaire ou une justification…"
+                            placeholder={t('dashboard.notePlaceholder')}
                             disabled={actionPending}
                           />
                         </label>
@@ -853,20 +872,23 @@ export default function Dashboard({
                           className="dash-btn dash-btn-secondary"
                           disabled={actionPending || noteInput.trim().length === 0}
                         >
-                          Ajouter la note
+                          {t('dashboard.addNote')}
                         </button>
                       </form>
 
                       {allowedNextStatuses.length > 0 ? (
                         <div className="dash-transitions">
-                          <span className="dash-transitions-label">Changer le statut :</span>
+                          <span className="dash-transitions-label">
+                            {t('dashboard.changeStatusLabel')}
+                          </span>
                           <div className="dash-action-row wrap">
                             {allowedNextStatuses.map((nextStatus) => {
                               const label =
                                 detail.status === 'resolved' && nextStatus === 'acknowledged'
-                                  ? 'Rouvrir (Pris en compte)'
-                                  : TRANSITION_BUTTON_LABELS[nextStatus] ||
-                                    getStatusMeta(nextStatus).label
+                                  ? t('dashboard.transitions.reopen')
+                                  : t(`dashboard.transitions.${nextStatus}`, {
+                                      defaultValue: getStatusMeta(nextStatus, t).label,
+                                    })
                               const tone = TRANSITION_BUTTON_TONE[nextStatus] || 'secondary'
                               const needsNote = NOTE_REQUIRED_STATUSES.has(nextStatus)
                               return (
@@ -885,42 +907,56 @@ export default function Dashboard({
                           </div>
                         </div>
                       ) : (
-                        <p className="dash-final-note">
-                          Statut final — aucune transition disponible.
-                        </p>
+                        <p className="dash-final-note">{t('dashboard.finalStatusNote')}</p>
                       )}
                     </section>
 
-                    {/* History timeline */}
                     <section className="dash-section">
-                      <h3>Historique</h3>
+                      <h3>{t('history.heading')}</h3>
                       {detailLoading ? (
-                        <div className="dash-history-empty">Chargement de l’historique…</div>
+                        <div className="dash-history-empty">{t('history.loading')}</div>
                       ) : !detail.history || detail.history.length === 0 ? (
-                        <div className="dash-history-empty">Aucun événement enregistré.</div>
+                        <div className="dash-history-empty">{t('history.empty')}</div>
                       ) : (
                         <ol className="dash-history-list">
                           {detail.history.map((entry) => {
                             const statusChanged = entry.old_status !== entry.new_status
+                            const noteIsDefault = isDefaultHistoryNote(entry.note)
                             return (
                               <li key={entry.id} className="dash-history-item">
                                 <div className="dash-history-top">
                                   <span className="dash-history-transition">
                                     {entry.old_status === null
-                                      ? `Création → ${getStatusMeta(entry.new_status).label}`
+                                      ? t('history.created', {
+                                          status: getStatusMeta(entry.new_status, t).label,
+                                        })
                                       : statusChanged
-                                        ? `${getStatusMeta(entry.old_status).label} → ${getStatusMeta(entry.new_status).label}`
-                                        : 'Mise à jour / Note'}
+                                        ? t('history.changed', {
+                                            oldStatus: getStatusMeta(entry.old_status, t).label,
+                                            newStatus: getStatusMeta(entry.new_status, t).label,
+                                          })
+                                        : t('history.noteUpdate')}
                                   </span>
                                   <span className="dash-history-date">
-                                    {formatDateFr(entry.at)}
+                                    {formatDate(entry.at, lang)}
                                   </span>
                                 </div>
-                                {entry.note && <p className="dash-history-note">{entry.note}</p>}
+                                {entry.note && (
+                                  <p
+                                    className="dash-history-note"
+                                    dir={noteIsDefault ? undefined : 'auto'}
+                                  >
+                                    {translateDefaultHistoryNote(entry.note, t)}
+                                  </p>
+                                )}
                                 <div className="dash-history-actor">
-                                  {entry.actor_email || 'Système'}
+                                  <span dir="ltr">
+                                    {entry.actor_email || t('common.systemActor')}
+                                  </span>
                                   {entry.actor_role
-                                    ? ` (${ROLE_LABELS[entry.actor_role] || entry.actor_role})`
+                                    ? ` (${t(`roles.${entry.actor_role}`, {
+                                        defaultValue: entry.actor_role,
+                                      })})`
                                     : ''}
                                 </div>
                               </li>

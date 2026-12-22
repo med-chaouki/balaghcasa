@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { formatDateFr, getStatusMeta } from '../lib/reportStatus.js'
+import { useTranslation } from 'react-i18next'
+import {
+  getLocalizedCategoryName,
+  getLocalizedField,
+  isDefaultHistoryNote,
+  translateApiError,
+  translateDefaultHistoryNote,
+} from '../i18n.js'
+import { formatDate, getStatusMeta } from '../lib/reportStatus.js'
 
 const PAGE_LIMIT = 20
 
-const ROLE_LABELS = {
-  citizen: 'Citoyen',
-  agent: 'Agent',
-  admin: 'Admin',
-}
-
 export default function MyReports({ accessToken, onRequireLogin, onPublicDataChanged }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language === 'ar' ? 'ar' : 'fr'
+
   const [page, setPage] = useState(1)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -62,7 +67,9 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
       .then(async (res) => {
         if (handleAuthStatus(res.status)) return null
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`)
+        if (!res.ok) {
+          throw new Error(body.error || '')
+        }
         return body
       })
       .then((data) => {
@@ -70,14 +77,14 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setListError(err.message || 'Impossible de charger vos signalements.')
+        setListError(translateApiError(err.message, t, 'myReports.loadError'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setListLoading(false)
       })
 
     return () => controller.abort()
-  }, [accessToken, authHeaders, page, reloadTick, handleAuthStatus])
+  }, [accessToken, authHeaders, page, reloadTick, handleAuthStatus, t])
 
   useEffect(() => {
     if (!accessToken || !selectedId) {
@@ -98,7 +105,9 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
       .then(async (res) => {
         if (handleAuthStatus(res.status)) return null
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`)
+        if (!res.ok) {
+          throw new Error(body.error || '')
+        }
         return body
       })
       .then((data) => {
@@ -106,14 +115,14 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setDetailError(err.message || 'Impossible de charger le détail du signalement.')
+        setDetailError(translateApiError(err.message, t, 'myReports.detailLoadError'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setDetailLoading(false)
       })
 
     return () => controller.abort()
-  }, [accessToken, authHeaders, selectedId, handleAuthStatus])
+  }, [accessToken, authHeaders, selectedId, handleAuthStatus, t])
 
   const handleSelectReport = useCallback((report) => {
     setSelectedId(report.id)
@@ -130,7 +139,7 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
 
       const trimmedNote = reopenNote.trim()
       if (!trimmedNote) {
-        setReopenError('Une note est obligatoire pour rouvrir ce signalement.')
+        setReopenError(t('myReports.reopenNoteRequired'))
         noteInputRef.current?.focus()
         return
       }
@@ -152,22 +161,22 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
 
         const body = await res.json().catch(() => ({}))
         if (!res.ok) {
-          setReopenError(body.error || 'Impossible de rouvrir ce signalement.')
+          setReopenError(translateApiError(body.error, t, 'myReports.reopenError'))
           return
         }
 
         setDetail(body)
         setReopenNote('')
-        setReopenSuccess('Votre signalement a été rouvert et transmis.')
-        setReloadTick((t) => t + 1)
+        setReopenSuccess(t('myReports.reopenSuccess'))
+        setReloadTick((tick) => tick + 1)
         if (onPublicDataChanged) onPublicDataChanged()
       } catch {
-        setReopenError('Impossible de contacter le serveur.')
+        setReopenError(t('common.networkError'))
       } finally {
         setReopenPending(false)
       }
     },
-    [selectedId, accessToken, authHeaders, reopenNote, handleAuthStatus, onPublicDataChanged]
+    [selectedId, accessToken, authHeaders, reopenNote, handleAuthStatus, onPublicDataChanged, t]
   )
 
   const { items, pagination } = reportsData
@@ -176,26 +185,25 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
     <main className="dash-page">
       <div className="dash-header-row">
         <div className="dash-title-group">
-          <h1 className="dash-title">Mes signalements</h1>
+          <h1 className="dash-title">{t('myReports.title')}</h1>
           <span className="dash-scope-badge">
-            {pagination.total} signalement{pagination.total > 1 ? 's' : ''}
+            {t('myReports.count', { count: pagination.total })}
           </span>
         </div>
 
         <button
           type="button"
           className="dash-refresh-btn"
-          onClick={() => setReloadTick((t) => t + 1)}
+          onClick={() => setReloadTick((tick) => tick + 1)}
           disabled={listLoading}
         >
-          Actualiser
+          {t('common.refresh')}
         </button>
       </div>
 
       <div className={`dash-workspace${selectedId ? ' has-selection' : ''}`}>
-        {/* List pane */}
-        <section className="dash-list-pane" aria-label="Liste de mes signalements">
-          <div className="dash-list-meta">Tri : les plus récents en premier</div>
+        <section className="dash-list-pane" aria-label={t('myReports.listAria')}>
+          <div className="dash-list-meta">{t('myReports.sortNote')}</div>
 
           {listError && (
             <div className="dash-error" role="alert">
@@ -204,13 +212,13 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
           )}
 
           {listLoading ? (
-            <div className="dash-empty">Chargement de vos signalements…</div>
+            <div className="dash-empty">{t('myReports.loading')}</div>
           ) : items.length === 0 ? (
-            <div className="dash-empty">Vous n’avez encore soumis aucun signalement.</div>
+            <div className="dash-empty">{t('myReports.empty')}</div>
           ) : (
             <ul className="dash-report-list">
               {items.map((report) => {
-                const meta = getStatusMeta(report.status)
+                const meta = getStatusMeta(report.status, t)
                 const isSelected = report.id === selectedId
                 return (
                   <li key={report.id}>
@@ -227,19 +235,27 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
                           {meta.label}
                         </span>
                         <span className="dash-report-date">
-                          {formatDateFr(report.created_at)}
+                          {formatDate(report.created_at, lang)}
                         </span>
                       </div>
-                      <div className="dash-report-cat">{report.category_name_fr}</div>
-                      <div className="dash-report-arr">{report.arrondissement_name_fr}</div>
+                      <div className="dash-report-cat">
+                        {getLocalizedCategoryName(report, lang, t)}
+                      </div>
+                      <div className="dash-report-arr">
+                        {getLocalizedField(report, 'arrondissement_name', lang)}
+                      </div>
                       {report.description && (
-                        <p className="dash-report-desc">{report.description}</p>
+                        <p className="dash-report-desc" dir="auto">
+                          {report.description}
+                        </p>
                       )}
                       {report.photo_url && (
                         <span
                           className={`dash-photo-tag${report.photo_approved ? ' approved' : ''}`}
                         >
-                          {report.photo_approved ? 'Photo publiée' : 'Photo en attente'}
+                          {report.photo_approved
+                            ? t('myReports.photoTagApproved')
+                            : t('myReports.photoTagPending')}
                         </span>
                       )}
                     </button>
@@ -250,17 +266,20 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
           )}
 
           {pagination.totalPages > 1 && (
-            <nav className="dash-pagination" aria-label="Pagination">
+            <nav className="dash-pagination" aria-label={t('myReports.paginationAria')}>
               <button
                 type="button"
                 className="dash-page-btn"
                 disabled={pagination.page <= 1 || listLoading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
-                ← Précédent
+                <span className="dir-arrow" aria-hidden="true">←</span> {t('common.previous')}
               </button>
               <span className="dash-page-info">
-                Page {pagination.page} / {pagination.totalPages}
+                {t('common.pageOf', {
+                  page: pagination.page,
+                  totalPages: pagination.totalPages,
+                })}
               </span>
               <button
                 type="button"
@@ -268,18 +287,16 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
                 disabled={pagination.page >= pagination.totalPages || listLoading}
                 onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
               >
-                Suivant →
+                {t('common.next')} <span className="dir-arrow" aria-hidden="true">→</span>
               </button>
             </nav>
           )}
         </section>
 
-        {/* Detail pane */}
-        <aside className="dash-detail-pane" aria-label="Détail du signalement">
+        <aside className="dash-detail-pane" aria-label={t('myReports.detailAria')}>
           {!selectedId ? (
             <div className="dash-detail-placeholder">
-              Sélectionnez un signalement pour voir son état, votre photo et l’historique de
-              suivi.
+              {t('myReports.detailPlaceholder')}
             </div>
           ) : (
             <div className="dash-detail-card">
@@ -288,7 +305,7 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
                 className="dash-detail-back"
                 onClick={() => setSelectedId(null)}
               >
-                ← Retour à la liste
+                <span className="dir-arrow" aria-hidden="true">←</span> {t('common.backToList')}
               </button>
 
               {detailError && (
@@ -302,54 +319,57 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
                   <div className="dash-detail-header">
                     <span
                       className="report-status-badge"
-                      style={{ background: getStatusMeta(detail.status).color }}
+                      style={{ background: getStatusMeta(detail.status, t).color }}
                     >
-                      {getStatusMeta(detail.status).label}
+                      {getStatusMeta(detail.status, t).label}
                     </span>
-                    <span className="dash-detail-id" title={detail.id}>
+                    <span className="dash-detail-id" dir="ltr" title={detail.id}>
                       #{detail.id.slice(0, 8)}
                     </span>
                   </div>
 
-                  <h2 className="dash-detail-title">{detail.category_name_fr}</h2>
+                  <h2 className="dash-detail-title">
+                    {getLocalizedCategoryName(detail, lang, t)}
+                  </h2>
                   <div className="dash-detail-sub">
-                    <span>{detail.arrondissement_name_fr}</span>
+                    <span>{getLocalizedField(detail, 'arrondissement_name', lang)}</span>
                     <span>·</span>
-                    <span>{formatDateFr(detail.created_at)}</span>
+                    <span>{formatDate(detail.created_at, lang)}</span>
                   </div>
-                  <div className="dash-detail-coords">
+                  <div className="dash-detail-coords" dir="ltr">
                     {Number(detail.lat).toFixed(5)}, {Number(detail.lng).toFixed(5)}
                   </div>
 
                   {detail.description ? (
-                    <p className="dash-detail-desc">{detail.description}</p>
+                    <p className="dash-detail-desc" dir="auto">
+                      {detail.description}
+                    </p>
                   ) : (
-                    <p className="dash-detail-desc muted">Aucune description fournie.</p>
+                    <p className="dash-detail-desc muted">{t('common.noDescription')}</p>
                   )}
 
                   {detail.photo_url && (
                     <section className="dash-section">
                       <div className="dash-section-head">
-                        <h3>Photo</h3>
+                        <h3>{t('myReports.photoHeading')}</h3>
                         <span
                           className={`dash-photo-tag${detail.photo_approved ? ' approved' : ''}`}
                         >
                           {detail.photo_approved
-                            ? 'Visible sur la carte'
-                            : 'En attente de validation'}
+                            ? t('myReports.photoPublic')
+                            : t('myReports.photoPending')}
                         </span>
                       </div>
                       <a href={detail.photo_url} target="_blank" rel="noopener noreferrer">
                         <img
                           src={detail.photo_url}
-                          alt="Photo du signalement"
+                          alt={t('common.photoAlt')}
                           className="dash-detail-photo"
                         />
                       </a>
                       {!detail.photo_approved && (
                         <p className="dash-photo-privacy-note">
-                          Cette photo est visible uniquement par vous tant qu’elle n’a pas été
-                          approuvée.
+                          {t('myReports.photoPrivacyNote')}
                         </p>
                       )}
                     </section>
@@ -363,7 +383,7 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
 
                   {detail.status === 'resolved' && (
                     <section className="dash-section">
-                      <h3>Le problème persiste ?</h3>
+                      <h3>{t('myReports.reopenHeading')}</h3>
 
                       {reopenError && (
                         <div className="dash-error" role="alert">
@@ -373,15 +393,16 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
 
                       <form onSubmit={handleReopenSubmit} className="dash-note-form">
                         <label className="dash-filter-field">
-                          Motif de réouverture (obligatoire)
+                          {t('myReports.reopenNoteLabel')}
                           <textarea
                             ref={noteInputRef}
                             className="dash-input dash-textarea"
+                            dir="auto"
                             rows={3}
                             maxLength={1000}
                             value={reopenNote}
                             onChange={(e) => setReopenNote(e.target.value)}
-                            placeholder="Expliquez pourquoi ce signalement doit être rouvert…"
+                            placeholder={t('myReports.reopenNotePlaceholder')}
                             disabled={reopenPending}
                           />
                         </label>
@@ -390,40 +411,57 @@ export default function MyReports({ accessToken, onRequireLogin, onPublicDataCha
                           className="dash-btn dash-btn-warn"
                           disabled={reopenPending}
                         >
-                          {reopenPending ? 'Réouverture…' : 'Rouvrir'}
+                          {reopenPending
+                            ? t('myReports.reopening')
+                            : t('myReports.reopenButton')}
                         </button>
                       </form>
                     </section>
                   )}
 
                   <section className="dash-section">
-                    <h3>Historique</h3>
+                    <h3>{t('history.heading')}</h3>
                     {detailLoading ? (
-                      <div className="dash-history-empty">Chargement de l’historique…</div>
+                      <div className="dash-history-empty">{t('history.loading')}</div>
                     ) : !detail.history || detail.history.length === 0 ? (
-                      <div className="dash-history-empty">Aucun événement enregistré.</div>
+                      <div className="dash-history-empty">{t('history.empty')}</div>
                     ) : (
                       <ol className="dash-history-list">
                         {detail.history.map((entry) => {
                           const statusChanged = entry.old_status !== entry.new_status
+                          const noteIsDefault = isDefaultHistoryNote(entry.note)
                           return (
                             <li key={entry.id} className="dash-history-item">
                               <div className="dash-history-top">
                                 <span className="dash-history-transition">
                                   {entry.old_status === null
-                                    ? `Création → ${getStatusMeta(entry.new_status).label}`
+                                    ? t('history.created', {
+                                        status: getStatusMeta(entry.new_status, t).label,
+                                      })
                                     : statusChanged
-                                      ? `${getStatusMeta(entry.old_status).label} → ${getStatusMeta(entry.new_status).label}`
-                                      : 'Mise à jour / Note'}
+                                      ? t('history.changed', {
+                                          oldStatus: getStatusMeta(entry.old_status, t).label,
+                                          newStatus: getStatusMeta(entry.new_status, t).label,
+                                        })
+                                      : t('history.noteUpdate')}
                                 </span>
                                 <span className="dash-history-date">
-                                  {formatDateFr(entry.at)}
+                                  {formatDate(entry.at, lang)}
                                 </span>
                               </div>
-                              {entry.note && <p className="dash-history-note">{entry.note}</p>}
+                              {entry.note && (
+                                <p
+                                  className="dash-history-note"
+                                  dir={noteIsDefault ? undefined : 'auto'}
+                                >
+                                  {translateDefaultHistoryNote(entry.note, t)}
+                                </p>
+                              )}
                               {entry.actor_role && (
                                 <div className="dash-history-actor">
-                                  {ROLE_LABELS[entry.actor_role] || entry.actor_role}
+                                  {t(`roles.${entry.actor_role}`, {
+                                    defaultValue: entry.actor_role,
+                                  })}
                                 </div>
                               )}
                             </li>

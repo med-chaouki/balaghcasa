@@ -1,10 +1,10 @@
-export const REPORT_STATUS_META = {
-  new: { label: 'Nouveau', color: '#dc2626' },
-  acknowledged: { label: 'Pris en compte', color: '#d97706' },
-  in_progress: { label: 'En cours', color: '#2563eb' },
-  resolved: { label: 'Résolu', color: '#059669' },
-  rejected: { label: 'Rejeté', color: '#64748b' },
-  duplicate: { label: 'Doublon', color: '#7c3aed' },
+export const REPORT_STATUS_COLORS = {
+  new: '#dc2626',
+  acknowledged: '#d97706',
+  in_progress: '#2563eb',
+  resolved: '#059669',
+  rejected: '#64748b',
+  duplicate: '#7c3aed',
 }
 
 export const REPORT_STATUS_ORDER = [
@@ -29,14 +29,23 @@ export const NOTE_REQUIRED_STATUSES = new Set(['rejected', 'duplicate'])
 
 export const OPEN_STATUSES_PARAM = 'new,acknowledged,in_progress'
 
-export function getStatusMeta(status) {
-  return REPORT_STATUS_META[status] || { label: status || 'Inconnu', color: '#475569' }
+export function getStatusColor(status) {
+  return REPORT_STATUS_COLORS[status] || '#475569'
 }
 
-export function formatDateFr(iso) {
+export function getStatusMeta(status, t) {
+  const color = getStatusColor(status)
+  const label = t
+    ? t(`statuses.${status}`, { defaultValue: status || t('common.unknown') })
+    : status || ''
+  return { label, color }
+}
+
+export function formatDate(iso, lang = 'fr') {
   if (!iso) return ''
+  const locale = lang === 'ar' ? 'ar-MA' : 'fr-FR'
   try {
-    return new Intl.DateTimeFormat('fr-FR', {
+    return new Intl.DateTimeFormat(locale, {
       day: '2-digit',
       month: 'short',
       year: 'numeric',

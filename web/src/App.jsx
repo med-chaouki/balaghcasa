@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GeoJSON, MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { useTranslation } from 'react-i18next'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import AuthForm from './components/AuthForm.jsx'
@@ -7,17 +8,12 @@ import Dashboard from './components/Dashboard.jsx'
 import MyReports from './components/MyReports.jsx'
 import ReportMarkers from './components/ReportMarkers.jsx'
 import ReportSheet from './components/ReportSheet.jsx'
-import { escapeHtml, REPORT_STATUS_META, REPORT_STATUS_ORDER } from './lib/reportStatus.js'
+import { getLocalizedField, translateApiError } from './i18n.js'
+import { escapeHtml, getStatusColor, REPORT_STATUS_ORDER } from './lib/reportStatus.js'
 import './App.css'
 
 const CASABLANCA_CENTER = [33.5731, -7.5898]
 const DEFAULT_ZOOM = 12
-
-const ROLE_LABELS = {
-  citizen: 'Citoyen',
-  agent: 'Agent',
-  admin: 'Admin',
-}
 
 const DEFAULT_STYLE = {
   color: '#0f766e',
@@ -92,6 +88,9 @@ function MapEventsBridge({ onSelect, onBoundsChange, mapRef }) {
 }
 
 function App() {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language === 'ar' ? 'ar' : 'fr'
+
   const [view, setView] = useState(getViewFromPath)
   // Access token is kept strictly in React memory (never localStorage/sessionStorage).
   const [accessToken, setAccessToken] = useState(null)
@@ -104,7 +103,7 @@ function App() {
   const [arrondissements, setArrondissements] = useState(null)
   const [categories, setCategories] = useState([])
   const [reports, setReports] = useState(null)
-  const [loadError, setLoadError] = useState(null)
+  const [loadErrorKey, setLoadErrorKey] = useState(null)
   const [legendOpen, setLegendOpen] = useState(false)
 
   const [pin, setPin] = useState(null)
@@ -114,7 +113,7 @@ function App() {
   const [reportPin, setReportPin] = useState(null)
   const [reportLocateState, setReportLocateState] = useState({ status: 'idle' })
   const [gpsLoading, setGpsLoading] = useState(false)
-  const [gpsError, setGpsError] = useState(null)
+  const [gpsErrorKey, setGpsErrorKey] = useState(null)
 
   const mapRef = useRef(null)
   const markerRef = useRef(null)
@@ -180,11 +179,11 @@ function App() {
       })
       .then((data) => {
         setArrondissements(data)
-        setLoadError(null)
+        setLoadErrorKey(null)
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setLoadError('Impossible de charger les arrondissements.')
+        setLoadErrorKey('map.loadArrondissementsError')
       })
 
     fetch('/api/categories', { signal: controller.signal })
@@ -274,12 +273,12 @@ function App() {
         if (res.status === 422) {
           setTargetState({
             status: 'outside',
-            message: body.error || 'Position hors de la zone couverte.',
+            rawError: body.error || 'outside covered area',
           })
           return
         }
         if (!res.ok) {
-          throw new Error(body.error || `HTTP ${res.status}`)
+          throw new Error(body.error || '')
         }
         setTargetState({
           status: 'found',
@@ -290,7 +289,7 @@ function App() {
         if (err.name === 'AbortError') return
         setTargetState({
           status: 'error',
-          message: 'Erreur lors de la localisation.',
+          rawError: err.message || '',
         })
       })
   }, [])
@@ -317,7 +316,7 @@ function App() {
         setPendingReportAfterLogin(false)
         setReportOpen(true)
         setPin(null)
-        setGpsError(null)
+        setGpsErrorKey(null)
       }
     },
     [navigate, pendingDashboardAfterLogin, pendingMyReportsAfterLogin, pendingReportAfterLogin]
@@ -351,7 +350,7 @@ function App() {
       return
     }
     setPin(null)
-    setGpsError(null)
+    setGpsErrorKey(null)
     setReportOpen(true)
   }, [user, accessToken, navigate])
 
@@ -359,7 +358,7 @@ function App() {
     setReportOpen(false)
     setReportPin(null)
     setReportLocateState({ status: 'idle' })
-    setGpsError(null)
+    setGpsErrorKey(null)
     setGpsLoading(false)
   }, [])
 
@@ -367,7 +366,7 @@ function App() {
     (latlng) => {
       const { lat, lng } = latlng
       if (reportOpen) {
-        setGpsError(null)
+        setGpsErrorKey(null)
         setReportPin([lat, lng])
         locateCoords(lat, lng, setReportLocateState, reportLocateAbortRef)
         return
@@ -382,7 +381,7 @@ function App() {
   const handleReportPinDragEnd = useCallback(
     (event) => {
       const { lat, lng } = event.target.getLatLng()
-      setGpsError(null)
+      setGpsErrorKey(null)
       setReportPin([lat, lng])
       locateCoords(lat, lng, setReportLocateState, reportLocateAbortRef)
     },
@@ -390,9 +389,9 @@ function App() {
   )
 
   const handleUseGps = useCallback(() => {
-    setGpsError(null)
+    setGpsErrorKey(null)
     if (!navigator.geolocation) {
-      setGpsError('La géolocalisation n’est pas prise en charge par ce navigateur.')
+      setGpsErrorKey('map.gpsUnsupported')
       return
     }
 
@@ -412,11 +411,11 @@ function App() {
       (err) => {
         setGpsLoading(false)
         if (err.code === err.PERMISSION_DENIED) {
-          setGpsError('Accès à la position refusé. Touchez la carte pour placer le repère.')
+          setGpsErrorKey('map.gpsDenied')
         } else if (err.code === err.TIMEOUT) {
-          setGpsError('Délai de localisation dépassé. Réessayez ou touchez la carte.')
+          setGpsErrorKey('map.gpsTimeout')
         } else {
-          setGpsError('Impossible d’obtenir votre position GPS.')
+          setGpsErrorKey('map.gpsError')
         }
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
@@ -427,28 +426,71 @@ function App() {
     fetchReportsForBounds(mapRef.current?.getBounds() || lastBoundsRef.current)
   }, [fetchReportsForBounds])
 
-  const onEachArrondissement = useCallback((feature, layer) => {
-    const { name_fr, name_ar } = feature.properties || {}
-    const html = `
-      <div>${escapeHtml(name_fr || '')}</div>
-      ${name_ar ? `<div class="tooltip-ar">${escapeHtml(name_ar)}</div>` : ''}
-    `
-    layer.bindTooltip(html, {
-      sticky: true,
-      direction: 'top',
-      opacity: 0.96,
-      className: 'arrondissement-tooltip',
-    })
+  const onEachArrondissement = useCallback(
+    (feature, layer) => {
+      const props = feature.properties || {}
+      const primary = getLocalizedField(props, 'name', lang)
+      const secondary = lang === 'fr' ? props.name_ar : props.name_fr
+      const dirAttr = lang === 'ar' ? 'rtl' : 'ltr'
+      const html = `
+        <div dir="${dirAttr}">
+          <div>${escapeHtml(primary)}</div>
+          ${secondary ? `<div class="tooltip-ar">${escapeHtml(secondary)}</div>` : ''}
+        </div>
+      `
+      layer.bindTooltip(html, {
+        sticky: true,
+        direction: 'top',
+        opacity: 0.96,
+        className: 'arrondissement-tooltip',
+      })
 
-    layer.on({
-      mouseover(event) {
-        event.target.setStyle(HOVER_STYLE)
-      },
-      mouseout(event) {
-        event.target.setStyle(DEFAULT_STYLE)
-      },
-    })
-  }, [])
+      layer.on({
+        mouseover(event) {
+          event.target.setStyle(HOVER_STYLE)
+        },
+        mouseout(event) {
+          event.target.setStyle(DEFAULT_STYLE)
+        },
+      })
+    },
+    [lang]
+  )
+
+  const toggleLanguage = useCallback(
+    (nextLang) => {
+      if (i18n.language !== nextLang) {
+        i18n.changeLanguage(nextLang)
+      }
+    },
+    [i18n]
+  )
+
+  const resolvedLocateState =
+    locateState.status === 'outside'
+      ? {
+          status: 'outside',
+          message: translateApiError(locateState.rawError, t, 'map.outsideArea'),
+        }
+      : locateState.status === 'error'
+        ? {
+            status: 'error',
+            message: translateApiError(locateState.rawError, t, 'map.locateError'),
+          }
+        : locateState
+
+  const resolvedReportLocateState =
+    reportLocateState.status === 'outside'
+      ? {
+          status: 'outside',
+          message: translateApiError(reportLocateState.rawError, t, 'map.outsideArea'),
+        }
+      : reportLocateState.status === 'error'
+        ? {
+            status: 'error',
+            message: translateApiError(reportLocateState.rawError, t, 'map.locateError'),
+          }
+        : reportLocateState
 
   const canAccessDashboard = Boolean(
     user && (user.role === 'agent' || user.role === 'admin')
@@ -463,19 +505,40 @@ function App() {
             className="disclaimer-brand"
             onClick={() => navigate('map')}
           >
-            BalaghCasa
+            {t('app.brand')}
           </button>
-          <span className="disclaimer-text">Projet indépendant, non officiel.</span>
+          <span className="disclaimer-text">{t('app.disclaimer')}</span>
         </div>
 
-        <nav className="banner-actions" aria-label="Navigation et compte">
+        <nav className="banner-actions" aria-label={t('nav.ariaLabel')}>
+          <div className="lang-switcher" role="group" aria-label={t('nav.languageLabel')}>
+            <button
+              type="button"
+              className={`lang-btn${lang === 'fr' ? ' active' : ''}`}
+              onClick={() => toggleLanguage('fr')}
+              aria-pressed={lang === 'fr'}
+              lang="fr"
+            >
+              FR
+            </button>
+            <span className="lang-sep" aria-hidden="true">/</span>
+            <button
+              type="button"
+              className={`lang-btn${lang === 'ar' ? ' active' : ''}`}
+              onClick={() => toggleLanguage('ar')}
+              aria-pressed={lang === 'ar'}
+              lang="ar"
+            >
+              العربية
+            </button>
+          </div>
           {(view === 'dashboard' || view === 'myReports') && (
             <button
               type="button"
               className="nav-btn"
               onClick={() => navigate('map')}
             >
-              Carte
+              {t('nav.map')}
             </button>
           )}
           {user && (
@@ -484,7 +547,7 @@ function App() {
               className={`nav-btn${view === 'myReports' ? ' nav-btn-active' : ''}`}
               onClick={() => navigate('myReports')}
             >
-              Mes signalements
+              {t('nav.myReports')}
             </button>
           )}
           {canAccessDashboard && (
@@ -493,17 +556,19 @@ function App() {
               className={`nav-btn${view === 'dashboard' ? ' nav-btn-active' : ' nav-btn-primary'}`}
               onClick={() => navigate('dashboard')}
             >
-              Tableau de bord
+              {t('nav.dashboard')}
             </button>
           )}
           {user ? (
             <>
               <div className="user-pill" title={user.email}>
-                <span className="user-email">{user.email}</span>
-                <span className="role-badge">{ROLE_LABELS[user.role] || user.role}</span>
+                <span className="user-email" dir="ltr">{user.email}</span>
+                <span className="role-badge">
+                  {t(`roles.${user.role}`, { defaultValue: user.role })}
+                </span>
               </div>
               <button type="button" className="nav-btn" onClick={handleLogout}>
-                Déconnexion
+                {t('nav.logout')}
               </button>
             </>
           ) : (
@@ -513,14 +578,14 @@ function App() {
                 className="nav-btn"
                 onClick={() => navigate('login')}
               >
-                Connexion
+                {t('nav.login')}
               </button>
               <button
                 type="button"
                 className="nav-btn nav-btn-primary"
                 onClick={() => navigate('register')}
               >
-                Inscription
+                {t('nav.register')}
               </button>
             </>
           )}
@@ -543,14 +608,14 @@ function App() {
         !authChecked ? (
           <main className="dash-guard-page">
             <div className="dash-guard-card">
-              <p>Vérification de votre session…</p>
+              <p>{t('common.checkingSession')}</p>
             </div>
           </main>
         ) : !user || !accessToken ? (
           <main className="dash-guard-page">
             <div className="dash-guard-card">
-              <h1>Mes signalements</h1>
-              <p>Connectez-vous pour suivre l’avancement de vos signalements.</p>
+              <h1>{t('myReports.title')}</h1>
+              <p>{t('myReports.loginPrompt')}</p>
               <div className="dash-guard-actions">
                 <button
                   type="button"
@@ -560,14 +625,14 @@ function App() {
                     navigate('login')
                   }}
                 >
-                  Se connecter
+                  {t('auth.loginSubmit')}
                 </button>
                 <button
                   type="button"
                   className="report-btn-secondary"
                   onClick={() => navigate('map')}
                 >
-                  Retour à la carte
+                  {t('common.backToMap')}
                 </button>
               </div>
             </div>
@@ -588,17 +653,14 @@ function App() {
         !authChecked ? (
           <main className="dash-guard-page">
             <div className="dash-guard-card">
-              <p>Vérification de votre session…</p>
+              <p>{t('common.checkingSession')}</p>
             </div>
           </main>
         ) : !user || !accessToken ? (
           <main className="dash-guard-page">
             <div className="dash-guard-card">
-              <h1>Tableau de bord</h1>
-              <p>
-                Connectez-vous avec un compte agent ou administrateur pour accéder à la gestion
-                des signalements.
-              </p>
+              <h1>{t('dashboard.title')}</h1>
+              <p>{t('dashboard.loginPrompt')}</p>
               <div className="dash-guard-actions">
                 <button
                   type="button"
@@ -608,14 +670,14 @@ function App() {
                     navigate('login')
                   }}
                 >
-                  Se connecter
+                  {t('auth.loginSubmit')}
                 </button>
                 <button
                   type="button"
                   className="report-btn-secondary"
                   onClick={() => navigate('map')}
                 >
-                  Retour à la carte
+                  {t('common.backToMap')}
                 </button>
               </div>
             </div>
@@ -623,17 +685,15 @@ function App() {
         ) : !canAccessDashboard ? (
           <main className="dash-guard-page">
             <div className="dash-guard-card">
-              <h1>Accès refusé</h1>
-              <p>
-                Le tableau de bord est réservé aux agents et aux administrateurs.
-              </p>
+              <h1>{t('dashboard.accessDeniedTitle')}</h1>
+              <p>{t('dashboard.accessDeniedBody')}</p>
               <div className="dash-guard-actions">
                 <button
                   type="button"
                   className="auth-submit"
                   onClick={() => navigate('map')}
                 >
-                  Retour à la carte
+                  {t('common.backToMap')}
                 </button>
               </div>
             </div>
@@ -655,71 +715,82 @@ function App() {
         )
       ) : (
         <main className="map-wrapper">
-          <MapContainer
-            center={CASABLANCA_CENTER}
-            zoom={DEFAULT_ZOOM}
-            className="map-canvas"
-            scrollWheelZoom
-          >
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
-
-            {arrondissements && (
-              <GeoJSON
-                data={arrondissements}
-                style={() => DEFAULT_STYLE}
-                onEachFeature={onEachArrondissement}
+          <div className="map-ltr-shell" dir="ltr">
+            <MapContainer
+              center={CASABLANCA_CENTER}
+              zoom={DEFAULT_ZOOM}
+              className="map-canvas"
+              scrollWheelZoom
+            >
+              <TileLayer
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-            )}
 
-            <ReportMarkers featureCollection={reports} />
+              {arrondissements && (
+                <GeoJSON
+                  key={`arr-layer-${lang}`}
+                  data={arrondissements}
+                  style={() => DEFAULT_STYLE}
+                  onEachFeature={onEachArrondissement}
+                />
+              )}
 
-            <MapEventsBridge
-              onSelect={handleMapClick}
-              onBoundsChange={handleBoundsChange}
-              mapRef={mapRef}
-            />
+              <ReportMarkers featureCollection={reports} />
 
-            {reportOpen && reportPin && (
-              <Marker
-                position={reportPin}
-                icon={reportDraftPinIcon}
-                draggable
-                eventHandlers={{ dragend: handleReportPinDragEnd }}
+              <MapEventsBridge
+                onSelect={handleMapClick}
+                onBoundsChange={handleBoundsChange}
+                mapRef={mapRef}
               />
-            )}
 
-            {!reportOpen && pin && (
-              <Marker position={pin} icon={pinIcon} ref={markerRef}>
-                <Popup autoPan>
-                  <div className="locate-popup">
-                    {locateState.status === 'loading' && (
-                      <div className="locate-loading">Localisation…</div>
-                    )}
-                    {locateState.status === 'found' && (
-                      <>
-                        <div className="locate-title">{locateState.data.name_fr}</div>
-                        {locateState.data.name_ar && (
-                          <div className="locate-ar">{locateState.data.name_ar}</div>
-                        )}
-                      </>
-                    )}
-                    {locateState.status === 'outside' && (
-                      <div className="locate-outside">{locateState.message}</div>
-                    )}
-                    {locateState.status === 'error' && (
-                      <div className="locate-error">{locateState.message}</div>
-                    )}
-                    <div className="locate-coords">
-                      {pin[0].toFixed(5)}, {pin[1].toFixed(5)}
+              {reportOpen && reportPin && (
+                <Marker
+                  position={reportPin}
+                  icon={reportDraftPinIcon}
+                  draggable
+                  eventHandlers={{ dragend: handleReportPinDragEnd }}
+                />
+              )}
+
+              {!reportOpen && pin && (
+                <Marker position={pin} icon={pinIcon} ref={markerRef}>
+                  <Popup autoPan>
+                    <div className="locate-popup" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+                      {resolvedLocateState.status === 'loading' && (
+                        <div className="locate-loading">{t('map.locating')}</div>
+                      )}
+                      {resolvedLocateState.status === 'found' && (
+                        <>
+                          <div className="locate-title">
+                            {getLocalizedField(resolvedLocateState.data, 'name', lang)}
+                          </div>
+                          {(lang === 'fr'
+                            ? resolvedLocateState.data.name_ar
+                            : resolvedLocateState.data.name_fr) && (
+                            <div className="locate-ar">
+                              {lang === 'fr'
+                                ? resolvedLocateState.data.name_ar
+                                : resolvedLocateState.data.name_fr}
+                            </div>
+                          )}
+                        </>
+                      )}
+                      {resolvedLocateState.status === 'outside' && (
+                        <div className="locate-outside">{resolvedLocateState.message}</div>
+                      )}
+                      {resolvedLocateState.status === 'error' && (
+                        <div className="locate-error">{resolvedLocateState.message}</div>
+                      )}
+                      <div className="locate-coords" dir="ltr">
+                        {pin[0].toFixed(5)}, {pin[1].toFixed(5)}
+                      </div>
                     </div>
-                  </div>
-                </Popup>
-              </Marker>
-            )}
-          </MapContainer>
+                  </Popup>
+                </Marker>
+              )}
+            </MapContainer>
+          </div>
 
           {!reportOpen && (
             <>
@@ -728,24 +799,21 @@ function App() {
                 className="report-fab"
                 onClick={handleOpenReport}
               >
-                + Signaler un problème
+                {t('map.reportFab')}
               </button>
 
               <div className="legend-container">
                 {legendOpen && (
-                  <div className="legend-panel" role="region" aria-label="Légende des statuts">
-                    {REPORT_STATUS_ORDER.map((statusKey) => {
-                      const meta = REPORT_STATUS_META[statusKey]
-                      return (
-                        <div key={statusKey} className="legend-row">
-                          <span
-                            className="legend-dot"
-                            style={{ background: meta.color }}
-                          />
-                          <span>{meta.label}</span>
-                        </div>
-                      )
-                    })}
+                  <div className="legend-panel" role="region" aria-label={t('map.legendAria')}>
+                    {REPORT_STATUS_ORDER.map((statusKey) => (
+                      <div key={statusKey} className="legend-row">
+                        <span
+                          className="legend-dot"
+                          style={{ background: getStatusColor(statusKey) }}
+                        />
+                        <span>{t(`statuses.${statusKey}`)}</span>
+                      </div>
+                    ))}
                   </div>
                 )}
                 <button
@@ -754,7 +822,7 @@ function App() {
                   onClick={() => setLegendOpen((open) => !open)}
                   aria-expanded={legendOpen}
                 >
-                  {legendOpen ? 'Masquer légende' : 'Légende'}
+                  {legendOpen ? t('map.hideLegend') : t('map.legend')}
                 </button>
               </div>
             </>
@@ -765,10 +833,10 @@ function App() {
               accessToken={accessToken}
               categories={categories}
               reportPin={reportPin}
-              locateState={reportLocateState}
+              locateState={resolvedReportLocateState}
               onUseGps={handleUseGps}
               gpsLoading={gpsLoading}
-              gpsError={gpsError}
+              gpsError={gpsErrorKey ? t(gpsErrorKey) : null}
               onClose={handleCloseReport}
               onSubmitted={handleReportSubmitted}
               onRequireLogin={() => {
@@ -781,9 +849,9 @@ function App() {
             />
           )}
 
-          {loadError && (
+          {loadErrorKey && (
             <div className="map-error-toast" role="alert">
-              {loadError}
+              {t(loadErrorKey)}
             </div>
           )}
         </main>

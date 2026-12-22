@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { getLocalizedCategoryName, getLocalizedField, translateApiError } from '../i18n.js'
 import { resizeAndStripPhoto } from '../lib/imageUtils.js'
-import { formatDateFr, getStatusMeta } from '../lib/reportStatus.js'
+import { formatDate, getStatusMeta } from '../lib/reportStatus.js'
 
 function createClientUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
   }
-  // Fallback UUID v4 generator
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0
     const v = c === 'x' ? r : (r & 0x3) | 0x8
@@ -26,6 +27,9 @@ export default function ReportSheet({
   onSubmitted,
   onRequireLogin,
 }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language === 'ar' ? 'ar' : 'fr'
+
   const [step, setStep] = useState('location') // location | details | nearby | submitting | success
   const [category, setCategory] = useState('')
   const [description, setDescription] = useState('')
@@ -34,7 +38,7 @@ export default function ReportSheet({
   const [photoProcessing, setPhotoProcessing] = useState(false)
   const [nearbyReports, setNearbyReports] = useState([])
   const [error, setError] = useState(null)
-  const [progressLabel, setProgressLabel] = useState('')
+  const [progressKey, setProgressKey] = useState('')
   const [createdReport, setCreatedReport] = useState(null)
 
   const clientUuidRef = useRef(createClientUuid())
@@ -72,7 +76,9 @@ export default function ReportSheet({
       setPhoto(processed)
       setUploadedPhotoUrl(null)
     } catch (err) {
-      setError(err?.message || 'Impossible de préparer la photo.')
+      setError(
+        err?.i18nKey ? t(err.i18nKey) : err?.message || t('report.photoPrepareError')
+      )
     } finally {
       setPhotoProcessing(false)
       if (fileInputRef.current) {
@@ -96,7 +102,7 @@ export default function ReportSheet({
     if (!photo) return null
     if (uploadedPhotoUrl) return uploadedPhotoUrl
 
-    setProgressLabel('Envoi de la photo…')
+    setProgressKey('report.uploadingPhoto')
     const sigRes = await fetch('/api/uploads/signature', {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -104,12 +110,12 @@ export default function ReportSheet({
 
     if (sigRes.status === 401) {
       onRequireLogin()
-      throw new Error('Votre session a expiré. Veuillez vous reconnecter.')
+      throw new Error(t('report.sessionExpired'))
     }
 
     const sig = await sigRes.json().catch(() => ({}))
     if (!sigRes.ok) {
-      throw new Error(sig.error || 'Impossible de préparer le téléversement de la photo.')
+      throw new Error(translateApiError(sig.error, t, 'report.uploadPrepareError'))
     }
 
     const formData = new FormData()
@@ -127,7 +133,7 @@ export default function ReportSheet({
 
     const uploadBody = await uploadRes.json().catch(() => ({}))
     if (!uploadRes.ok || !uploadBody.secure_url) {
-      throw new Error(uploadBody?.error?.message || 'Échec du téléversement de la photo.')
+      throw new Error(uploadBody?.error?.message || t('report.uploadFailed'))
     }
 
     setUploadedPhotoUrl(uploadBody.secure_url)
@@ -141,7 +147,7 @@ export default function ReportSheet({
     try {
       const photoUrl = await uploadPhotoIfNeeded()
 
-      setProgressLabel('Enregistrement du signalement…')
+      setProgressKey('report.savingReport')
       const res = await fetch('/api/reports', {
         method: 'POST',
         headers: {
@@ -166,7 +172,7 @@ export default function ReportSheet({
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
         setStep('details')
-        setError(body.error || 'Impossible d’enregistrer le signalement.')
+        setError(translateApiError(body.error, t, 'report.saveError'))
         return
       }
 
@@ -175,9 +181,9 @@ export default function ReportSheet({
       onSubmitted(body)
     } catch (err) {
       setStep('details')
-      setError(err?.message || 'Erreur lors de l’envoi du signalement.')
+      setError(err?.message || t('report.submitError'))
     } finally {
-      setProgressLabel('')
+      setProgressKey('')
     }
   }
 
@@ -187,16 +193,16 @@ export default function ReportSheet({
 
     if (!reportPin || locateState.status !== 'found') {
       setStep('location')
-      setError('Veuillez choisir un emplacement couvert à Casablanca.')
+      setError(t('report.chooseCoveredLocation'))
       return
     }
     if (!category) {
-      setError('Veuillez sélectionner une catégorie.')
+      setError(t('report.chooseCategory'))
       return
     }
 
     setStep('submitting')
-    setProgressLabel('Vérification des signalements à proximité…')
+    setProgressKey('report.checkingNearby')
     try {
       const params = new URLSearchParams({
         lat: reportPin[0].toFixed(6),
@@ -208,7 +214,7 @@ export default function ReportSheet({
       if (res.ok && Array.isArray(body) && body.length > 0) {
         setNearbyReports(body)
         setStep('nearby')
-        setProgressLabel('')
+        setProgressKey('')
         return
       }
     } catch {
@@ -220,6 +226,14 @@ export default function ReportSheet({
 
   const canContinueLocation = Boolean(reportPin && locateState.status === 'found')
   const selectedCategory = categories.find((c) => c.code === category)
+  const selectedCategoryLabel = selectedCategory
+    ? getLocalizedCategoryName(selectedCategory, lang, t)
+    : t(`categories.${category}`, { defaultValue: category })
+  const locatedPrimary = locateState.data
+    ? getLocalizedField(locateState.data, 'name', lang)
+    : ''
+  const locatedSecondary =
+    lang === 'fr' ? locateState.data?.name_ar : locateState.data?.name_fr
 
   return (
     <section
@@ -231,17 +245,17 @@ export default function ReportSheet({
       <div className="report-sheet-handle" aria-hidden="true" />
       <div className="report-sheet-header">
         <h2 id="report-sheet-title" className="report-sheet-title">
-          {step === 'location' && '1. Emplacement'}
-          {step === 'details' && '2. Détails du problème'}
-          {step === 'nearby' && 'Signalements similaires à proximité'}
-          {step === 'submitting' && 'Envoi en cours…'}
-          {step === 'success' && 'Signalement envoyé'}
+          {step === 'location' && t('report.stepLocation')}
+          {step === 'details' && t('report.stepDetails')}
+          {step === 'nearby' && t('report.stepNearby')}
+          {step === 'submitting' && t('report.stepSubmitting')}
+          {step === 'success' && t('report.stepSuccess')}
         </h2>
         <button
           type="button"
           className="report-close-btn"
           onClick={onClose}
-          aria-label="Fermer"
+          aria-label={t('common.close')}
         >
           ✕
         </button>
@@ -249,10 +263,7 @@ export default function ReportSheet({
 
       {step === 'location' && (
         <div className="report-sheet-body">
-          <p className="report-hint">
-            Touchez la carte pour placer le problème (ou faites glisser le repère), puis
-            validez.
-          </p>
+          <p className="report-hint">{t('report.locationHint')}</p>
 
           <button
             type="button"
@@ -260,7 +271,7 @@ export default function ReportSheet({
             onClick={onUseGps}
             disabled={gpsLoading}
           >
-            {gpsLoading ? 'Localisation GPS…' : '📍 Utiliser ma position GPS'}
+            {gpsLoading ? t('report.gpsLoading') : `📍 ${t('report.useGps')}`}
           </button>
 
           {gpsError && (
@@ -272,25 +283,25 @@ export default function ReportSheet({
           {reportPin && (
             <div className="report-location-status">
               {locateState.status === 'loading' && (
-                <span className="locate-loading">Vérification de la zone…</span>
+                <span className="locate-loading">{t('report.checkingZone')}</span>
               )}
               {locateState.status === 'found' && (
                 <div>
-                  <strong className="locate-title">{locateState.data.name_fr}</strong>
-                  {locateState.data.name_ar && (
-                    <span className="report-arr-ar"> — {locateState.data.name_ar}</span>
+                  <strong className="locate-title">{locatedPrimary}</strong>
+                  {locatedSecondary && (
+                    <span className="report-arr-ar" dir="auto">
+                      {' '}— {locatedSecondary}
+                    </span>
                   )}
                 </div>
               )}
               {locateState.status === 'outside' && (
-                <span className="locate-outside">
-                  Position hors de la zone couverte (Casablanca).
-                </span>
+                <span className="locate-outside">{t('report.outsideCasablanca')}</span>
               )}
               {locateState.status === 'error' && (
                 <span className="locate-error">{locateState.message}</span>
               )}
-              <div className="locate-coords">
+              <div className="locate-coords" dir="ltr">
                 {reportPin[0].toFixed(5)}, {reportPin[1].toFixed(5)}
               </div>
             </div>
@@ -298,7 +309,7 @@ export default function ReportSheet({
 
           <div className="report-actions">
             <button type="button" className="report-btn-secondary" onClick={onClose}>
-              Annuler
+              {t('common.cancel')}
             </button>
             <button
               type="button"
@@ -309,7 +320,7 @@ export default function ReportSheet({
                 setStep('details')
               }}
             >
-              Continuer
+              {t('common.continue')}
             </button>
           </div>
         </div>
@@ -319,19 +330,19 @@ export default function ReportSheet({
         <form className="report-sheet-body" onSubmit={handleCheckAndSubmit}>
           <div className="report-location-pill">
             <span>
-              <strong>{locateState.data?.name_fr}</strong>
+              <strong>{locatedPrimary}</strong>
             </span>
             <button
               type="button"
               className="auth-link"
               onClick={() => setStep('location')}
             >
-              Modifier
+              {t('report.changeLocation')}
             </button>
           </div>
 
           <label className="auth-label">
-            Catégorie
+            {t('report.categoryLabel')}
             <select
               className="auth-input"
               value={category}
@@ -340,14 +351,14 @@ export default function ReportSheet({
             >
               {categories.map((cat) => (
                 <option key={cat.code} value={cat.code}>
-                  {cat.name_fr}
+                  {getLocalizedCategoryName(cat, lang, t)}
                 </option>
               ))}
             </select>
           </label>
 
           <div className="auth-label">
-            <span>Photo (optionnelle)</span>
+            <span>{t('report.photoOptional')}</span>
             <div className="report-photo-picker">
               <input
                 ref={fileInputRef}
@@ -360,29 +371,31 @@ export default function ReportSheet({
               />
               <label htmlFor="report-photo-input" className="report-photo-btn">
                 {photoProcessing
-                  ? 'Traitement de la photo…'
+                  ? t('report.photoProcessing')
                   : photo
-                    ? 'Remplacer la photo'
-                    : '📷 Ajouter une photo'}
+                    ? t('report.photoReplace')
+                    : `📷 ${t('report.photoAdd')}`}
               </label>
-              <span className="report-photo-note">
-                Redimensionnée (max 1600 px) en JPEG ; données GPS retirées.
-              </span>
+              <span className="report-photo-note">{t('report.photoHint')}</span>
             </div>
 
             {photo && (
               <div className="report-photo-preview">
-                <img src={photo.previewUrl} alt="Aperçu du signalement" />
+                <img src={photo.previewUrl} alt={t('report.photoPreviewAlt')} />
                 <div className="report-photo-meta">
                   <span>
-                    {photo.width}×{photo.height} px · {Math.round(photo.sizeBytes / 1024)} Ko
+                    {t('report.photoMeta', {
+                      width: photo.width,
+                      height: photo.height,
+                      sizeKb: Math.round(photo.sizeBytes / 1024),
+                    })}
                   </span>
                   <button
                     type="button"
                     className="auth-link report-remove-photo"
                     onClick={handleRemovePhoto}
                   >
-                    Retirer
+                    {t('report.photoRemove')}
                   </button>
                 </div>
               </div>
@@ -391,16 +404,19 @@ export default function ReportSheet({
 
           <label className="auth-label">
             <span className="report-desc-label">
-              <span>Description</span>
-              <span className="report-char-count">{description.length} / 500</span>
+              <span>{t('report.descriptionLabel')}</span>
+              <span className="report-char-count" dir="ltr">
+                {t('report.charCount', { count: description.length })}
+              </span>
             </span>
             <textarea
               className="auth-input report-textarea"
+              dir="auto"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={500}
               rows={3}
-              placeholder="Décrivez brièvement le problème constaté…"
+              placeholder={t('report.descriptionPlaceholder')}
             />
           </label>
 
@@ -416,14 +432,14 @@ export default function ReportSheet({
               className="report-btn-secondary"
               onClick={() => setStep('location')}
             >
-              Retour
+              {t('common.back')}
             </button>
             <button
               type="submit"
               className="report-btn-primary"
               disabled={photoProcessing}
             >
-              Envoyer
+              {t('report.submit')}
             </button>
           </div>
         </form>
@@ -432,15 +448,15 @@ export default function ReportSheet({
       {step === 'nearby' && (
         <div className="report-sheet-body">
           <div className="report-nearby-warning" role="alert">
-            {nearbyReports.length === 1
-              ? `1 signalement « ${selectedCategory?.name_fr || category} » ouvert existe déjà à moins de 30 m.`
-              : `${nearbyReports.length} signalements « ${selectedCategory?.name_fr || category} » ouverts existent déjà à moins de 30 m.`}
-            {' '}Voulez-vous quand même envoyer le vôtre ?
+            {t('report.nearbyWarning', {
+              count: nearbyReports.length,
+              category: selectedCategoryLabel,
+            })}
           </div>
 
           <ul className="report-nearby-list">
             {nearbyReports.map((item) => {
-              const meta = getStatusMeta(item.status)
+              const meta = getStatusMeta(item.status, t)
               return (
                 <li key={item.id} className="report-nearby-item">
                   <div className="report-nearby-top">
@@ -450,12 +466,16 @@ export default function ReportSheet({
                     >
                       {meta.label}
                     </span>
-                    <span className="report-nearby-dist">{item.distance_m} m</span>
+                    <span className="report-nearby-dist">
+                      {t('report.distanceMeters', { distance: item.distance_m })}
+                    </span>
                   </div>
                   {item.description && (
-                    <p className="report-nearby-desc">{item.description}</p>
+                    <p className="report-nearby-desc" dir="auto">
+                      {item.description}
+                    </p>
                   )}
-                  <div className="report-nearby-date">{formatDateFr(item.created_at)}</div>
+                  <div className="report-nearby-date">{formatDate(item.created_at, lang)}</div>
                 </li>
               )
             })}
@@ -467,14 +487,14 @@ export default function ReportSheet({
               className="report-btn-secondary"
               onClick={() => setStep('details')}
             >
-              Annuler
+              {t('common.cancel')}
             </button>
             <button
               type="button"
               className="report-btn-primary"
               onClick={submitReport}
             >
-              Envoyer quand même
+              {t('report.submitAnyway')}
             </button>
           </div>
         </div>
@@ -483,30 +503,31 @@ export default function ReportSheet({
       {step === 'submitting' && (
         <div className="report-sheet-body report-submitting">
           <div className="report-spinner" aria-hidden="true" />
-          <p>{progressLabel || 'Envoi en cours…'}</p>
+          <p>{progressKey ? t(progressKey) : t('report.stepSubmitting')}</p>
         </div>
       )}
 
       {step === 'success' && (
         <div className="report-sheet-body">
           <div className="report-success-box">
-            <strong>Merci pour votre signalement !</strong>
+            <strong>{t('report.successTitle')}</strong>
             <p>
-              Arrondissement : <strong>{createdReport?.arrondissement_name_fr}</strong>
+              {t('report.successArrondissement')}{' '}
+              <strong>{getLocalizedField(createdReport, 'arrondissement_name', lang)}</strong>
               <br />
-              Statut initial :{' '}
-              <strong>{getStatusMeta(createdReport?.status || 'new').label}</strong>
+              {t('report.successStatus')}{' '}
+              <strong>{getStatusMeta(createdReport?.status || 'new', t).label}</strong>
               {createdReport?.photo_url && (
                 <>
                   <br />
-                  Votre photo sera affichée publiquement après validation.
+                  {t('report.successPhotoNote')}
                 </>
               )}
             </p>
           </div>
           <div className="report-actions">
             <button type="button" className="report-btn-primary" onClick={onClose}>
-              Retour à la carte
+              {t('common.backToMap')}
             </button>
           </div>
         </div>

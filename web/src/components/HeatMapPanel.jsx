@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { GeoJSON, MapContainer, TileLayer, useMap } from 'react-leaflet'
+import { useTranslation } from 'react-i18next'
 import { HeatLayer } from 'leaflet.heat'
+import { getLocalizedField } from '../i18n.js'
 import { escapeHtml } from '../lib/reportStatus.js'
 
 const CASABLANCA_CENTER = [33.5731, -7.5898]
@@ -45,7 +47,6 @@ function HeatLayerBridge({ points, selectedArrondissementId, arrondissements }) 
     }
   }, [map, points])
 
-  // Fit bounds smoothly when scoped to an arrondissement.
   useEffect(() => {
     if (!selectedArrondissementId || !arrondissements?.features) return
     const feature = arrondissements.features.find(
@@ -81,11 +82,17 @@ export default function HeatMapPanel({
   arrondissements,
   selectedArrondissementId,
 }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language === 'ar' ? 'ar' : 'fr'
+
   const onEachFeature = (feature, layer) => {
-    const { name_fr, name_ar } = feature.properties || {}
-    if (!name_fr && !name_ar) return
+    const props = feature.properties || {}
+    const primary = getLocalizedField(props, 'name', lang)
+    const secondary = lang === 'fr' ? props.name_ar : props.name_fr
+    if (!primary && !secondary) return
+    const dirAttr = lang === 'ar' ? 'rtl' : 'ltr'
     layer.bindTooltip(
-      `<div>${escapeHtml(name_fr || '')}</div>${name_ar ? `<div class="tooltip-ar">${escapeHtml(name_ar)}</div>` : ''}`,
+      `<div dir="${dirAttr}"><div>${escapeHtml(primary)}</div>${secondary ? `<div class="tooltip-ar">${escapeHtml(secondary)}</div>` : ''}</div>`,
       { sticky: true, direction: 'top', opacity: 0.94, className: 'arrondissement-tooltip' }
     )
   }
@@ -94,14 +101,12 @@ export default function HeatMapPanel({
     <div className="heat-panel">
       <div className="heat-panel-bar">
         <span className="heat-panel-count">
-          {loading
-            ? 'Chargement de la carte thermique…'
-            : `${points.length} point${points.length > 1 ? 's' : ''} affiché${points.length > 1 ? 's' : ''}`}
+          {loading ? t('heat.loading') : t('heat.count', { count: points.length })}
         </span>
-        <div className="heat-legend" aria-label="Intensité de la carte thermique">
-          <span>Faible</span>
+        <div className="heat-legend" aria-label={t('heat.legendAria')}>
+          <span>{t('heat.low')}</span>
           <span className="heat-gradient-bar" />
-          <span>Élevée</span>
+          <span>{t('heat.high')}</span>
         </div>
       </div>
 
@@ -111,7 +116,7 @@ export default function HeatMapPanel({
         </div>
       )}
 
-      <div className="heat-map-container">
+      <div className="heat-map-container" dir="ltr">
         <MapContainer
           center={CASABLANCA_CENTER}
           zoom={DEFAULT_ZOOM}
@@ -125,7 +130,7 @@ export default function HeatMapPanel({
 
           {arrondissements && (
             <GeoJSON
-              key={`arr-${selectedArrondissementId || 'all'}`}
+              key={`arr-${selectedArrondissementId || 'all'}-${lang}`}
               data={arrondissements}
               style={(feature) =>
                 selectedArrondissementId &&
@@ -145,8 +150,8 @@ export default function HeatMapPanel({
         </MapContainer>
 
         {!loading && !error && points.length === 0 && (
-          <div className="heat-empty-overlay">
-            Aucun signalement à afficher pour ces filtres.
+          <div className="heat-empty-overlay" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+            {t('heat.empty')}
           </div>
         )}
       </div>

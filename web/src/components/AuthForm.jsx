@@ -1,6 +1,9 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { translateApiError } from '../i18n.js'
 
 export default function AuthForm({ mode, onSuccess, onSwitchMode, onCancel }) {
+  const { t } = useTranslation()
   const isRegister = mode === 'register'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -13,7 +16,7 @@ export default function AuthForm({ mode, onSuccess, onSwitchMode, onCancel }) {
     setError(null)
 
     if (isRegister && password !== confirmPassword) {
-      setError('Les mots de passe ne correspondent pas.')
+      setError(t('auth.passwordMismatch'))
       return
     }
 
@@ -28,12 +31,12 @@ export default function AuthForm({ mode, onSuccess, onSwitchMode, onCancel }) {
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(body.error || 'Une erreur est survenue.')
+        setError(translateApiError(body.error, t, 'common.genericError'))
         return
       }
       onSuccess(body.accessToken, body.user)
     } catch {
-      setError('Impossible de contacter le serveur.')
+      setError(t('common.networkError'))
     } finally {
       setSubmitting(false)
     }
@@ -43,58 +46,63 @@ export default function AuthForm({ mode, onSuccess, onSwitchMode, onCancel }) {
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="auth-title">
         <button type="button" className="auth-back" onClick={onCancel}>
-          ← Retour à la carte
+          <span className="dir-arrow" aria-hidden="true">←</span> {t('common.backToMap')}
         </button>
 
         <h1 id="auth-title" className="auth-title">
-          {isRegister ? 'Créer un compte' : 'Connexion'}
+          {isRegister ? t('auth.registerTitle') : t('auth.loginTitle')}
         </h1>
         <p className="auth-subtitle">
-          {isRegister
-            ? 'Inscrivez-vous en tant que citoyen pour utiliser BalaghCasa.'
-            : 'Connectez-vous à votre compte BalaghCasa.'}
+          {isRegister ? t('auth.registerSubtitle') : t('auth.loginSubtitle')}
         </p>
 
         <form className="auth-form" onSubmit={handleSubmit}>
           <label className="auth-label">
-            Adresse e-mail
+            {t('auth.emailLabel')}
             <input
               type="email"
               className="auth-input"
+              dir="ltr"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="email"
               required
-              placeholder="exemple@email.com"
+              placeholder={t('auth.emailPlaceholder')}
             />
           </label>
 
           <label className="auth-label">
-            Mot de passe
+            {t('auth.passwordLabel')}
             <input
               type="password"
               className="auth-input"
+              dir="ltr"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete={isRegister ? 'new-password' : 'current-password'}
               required
               minLength={isRegister ? 8 : 1}
-              placeholder={isRegister ? '8 caractères minimum' : 'Votre mot de passe'}
+              placeholder={
+                isRegister
+                  ? t('auth.passwordPlaceholderRegister')
+                  : t('auth.passwordPlaceholderLogin')
+              }
             />
           </label>
 
           {isRegister && (
             <label className="auth-label">
-              Confirmer le mot de passe
+              {t('auth.confirmPasswordLabel')}
               <input
                 type="password"
                 className="auth-input"
+                dir="ltr"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 autoComplete="new-password"
                 required
                 minLength={8}
-                placeholder="Répétez le mot de passe"
+                placeholder={t('auth.confirmPasswordPlaceholder')}
               />
             </label>
           )}
@@ -107,17 +115,17 @@ export default function AuthForm({ mode, onSuccess, onSwitchMode, onCancel }) {
 
           <button type="submit" className="auth-submit" disabled={submitting}>
             {submitting
-              ? 'Veuillez patienter…'
+              ? t('auth.submitting')
               : isRegister
-                ? "S'inscrire"
-                : 'Se connecter'}
+                ? t('auth.registerSubmit')
+                : t('auth.loginSubmit')}
           </button>
         </form>
 
         <div className="auth-switch">
           {isRegister ? (
             <>
-              Déjà inscrit ?{' '}
+              {t('auth.alreadyRegistered')}{' '}
               <button
                 type="button"
                 className="auth-link"
@@ -126,12 +134,12 @@ export default function AuthForm({ mode, onSuccess, onSwitchMode, onCancel }) {
                   onSwitchMode('login')
                 }}
               >
-                Se connecter
+                {t('auth.loginSubmit')}
               </button>
             </>
           ) : (
             <>
-              Pas encore de compte ?{' '}
+              {t('auth.noAccount')}{' '}
               <button
                 type="button"
                 className="auth-link"
@@ -140,7 +148,7 @@ export default function AuthForm({ mode, onSuccess, onSwitchMode, onCancel }) {
                   onSwitchMode('register')
                 }}
               >
-                Créer un compte
+                {t('auth.registerTitle')}
               </button>
             </>
           )}

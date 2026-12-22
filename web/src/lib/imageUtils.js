@@ -1,6 +1,12 @@
 const DEFAULT_MAX_DIMENSION = 1600
 const DEFAULT_QUALITY = 0.85
 
+function createImageError(i18nKey, fallback) {
+  const err = new Error(fallback)
+  err.i18nKey = i18nKey
+  return err
+}
+
 async function decodeImage(file) {
   if (typeof createImageBitmap === 'function') {
     try {
@@ -21,7 +27,8 @@ async function decodeImage(file) {
     const img = await new Promise((resolve, reject) => {
       const el = new Image()
       el.onload = () => resolve(el)
-      el.onerror = () => reject(new Error('Impossible de lire cette image.'))
+      el.onerror = () =>
+        reject(createImageError('image.readError', 'Impossible de lire cette image.'))
       el.src = objectUrl
     })
     return {
@@ -45,14 +52,14 @@ export async function resizeAndStripPhoto(
   { maxDimension = DEFAULT_MAX_DIMENSION, quality = DEFAULT_QUALITY } = {}
 ) {
   if (!file || !file.type.startsWith('image/')) {
-    throw new Error('Veuillez sélectionner un fichier image.')
+    throw createImageError('image.invalidType', 'Veuillez sélectionner un fichier image.')
   }
 
   const decoded = await decodeImage(file)
   try {
     const { source, width: srcW, height: srcH } = decoded
     if (!srcW || !srcH) {
-      throw new Error('Dimensions de l’image invalides.')
+      throw createImageError('image.invalidDimensions', 'Dimensions de l’image invalides.')
     }
 
     const scale = Math.min(1, maxDimension / Math.max(srcW, srcH))
@@ -65,7 +72,10 @@ export async function resizeAndStripPhoto(
 
     const ctx = canvas.getContext('2d')
     if (!ctx) {
-      throw new Error('Impossible de traiter l’image sur cet appareil.')
+      throw createImageError(
+        'image.processUnsupported',
+        'Impossible de traiter l’image sur cet appareil.'
+      )
     }
 
     // White background so transparent PNG/WebP images convert cleanly to JPEG.
@@ -77,7 +87,7 @@ export async function resizeAndStripPhoto(
       canvas.toBlob(
         (result) => {
           if (!result) {
-            reject(new Error('Échec de la compression JPEG.'))
+            reject(createImageError('image.compressError', 'Échec de la compression JPEG.'))
             return
           }
           resolve(result)
