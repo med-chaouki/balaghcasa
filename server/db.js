@@ -1,8 +1,5 @@
-import dotenv from 'dotenv'
+import './env.js'
 import pg from 'pg'
-
-dotenv.config({ path: '.env.local' })
-dotenv.config()
 
 const { Pool } = pg
 

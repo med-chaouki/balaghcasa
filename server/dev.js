@@ -1,8 +1,5 @@
-import dotenv from 'dotenv'
+import './env.js'
 import app from './app.js'
-
-dotenv.config({ path: '.env.local' })
-dotenv.config()
 
 const port = Number(process.env.PORT) || 3000
 
