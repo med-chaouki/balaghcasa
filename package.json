@@ -5,6 +5,9 @@
   "scripts": {
     "dev:api": "node server/dev.js",
     "db:migrate": "node db/migrate.js",
+    "db:seed:categories": "node db/seed/categories.js",
+    "demo-data": "node scripts/demo-data.js",
+    "demo-data:delete": "node scripts/demo-data.js --delete",
     "create-user": "node scripts/create-user.js",
     "test": "node scripts/assert-dev-db.js && node --test"
   },

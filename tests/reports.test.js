@@ -45,15 +45,29 @@ before(async () => {
   cloudName = (process.env.CLOUDINARY_CLOUD_NAME || 'testcloud').trim()
   validPhotoUrl = `https://res.cloudinary.com/${cloudName}/image/upload/v1734840000/${UPLOAD_FOLDER}/sample-${runId}.jpg`
 
+  // Pick a random in-coverage point with room for the 60 m test offset and
+  // no existing reports nearby. This keeps shared dev DÉMO data from affecting
+  // the nearby-report assertions.
   const arrRes = await pool.query(`
     SELECT
-      id,
-      ST_Y(ST_PointOnSurface(geom))::float AS lat,
-      ST_X(ST_PointOnSurface(geom))::float AS lng
-    FROM arrondissements
-    ORDER BY id ASC
+      a.id,
+      ST_Y(candidate.geom)::float AS lat,
+      ST_X(candidate.geom)::float AS lng
+    FROM arrondissements a
+    CROSS JOIN LATERAL ST_Dump(ST_GeneratePoints(a.geom, 256, $1)) candidate
+    WHERE NOT ST_DWithin(
+      ST_Boundary(a.geom)::geography,
+      candidate.geom::geography,
+      100
+    )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM reports r
+        WHERE ST_DWithin(r.geom::geography, candidate.geom::geography, 100)
+      )
+    ORDER BY random()
     LIMIT 1
-  `)
+  `, [crypto.randomInt(1, 2 ** 31 - 1)])
   assert.ok(arrRes.rows.length > 0, 'expected at least one seeded arrondissement')
   insidePoint = {
     arrondissementId: arrRes.rows[0].id,
