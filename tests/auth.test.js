@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken'
 import app from '../server/app.js'
 import pool from '../server/db.js'
 import { getJwtSecret, requireAuth, requireRole } from '../server/middleware/auth.js'
+import { assertDevDatabase } from '../scripts/assert-dev-db.js'
 
 const runId = crypto.randomBytes(4).toString('hex')
 const citizenEmail = `test-citizen-${runId}@example.test`
@@ -23,6 +24,7 @@ function uniqueTestIp(octet) {
 let server
 let baseUrl
 let origAllowSignup
+let dbVerified = false
 
 function extractCookieValue(setCookieHeader, name) {
   if (!setCookieHeader) return null
@@ -31,6 +33,9 @@ function extractCookieValue(setCookieHeader, name) {
 }
 
 before(async () => {
+  await assertDevDatabase(pool)
+  dbVerified = true
+
   origAllowSignup = process.env.ALLOW_SIGNUP
   process.env.ALLOW_SIGNUP = 'true'
 
@@ -56,17 +61,21 @@ before(async () => {
 })
 
 after(async () => {
-  process.env.ALLOW_SIGNUP = origAllowSignup
+  if (origAllowSignup !== undefined) {
+    process.env.ALLOW_SIGNUP = origAllowSignup
+  }
   if (server) {
     await new Promise((resolve) => server.close(resolve))
   }
-  await pool.query('DELETE FROM users WHERE email = ANY($1)', [[citizenEmail, agentEmail]])
-  if (testIps.size > 0) {
-    const keys = []
-    for (const ip of testIps) {
-      keys.push(`login:${ip}`, `register:${ip}`)
+  if (dbVerified) {
+    await pool.query('DELETE FROM users WHERE email = ANY($1)', [[citizenEmail, agentEmail]])
+    if (testIps.size > 0) {
+      const keys = []
+      for (const ip of testIps) {
+        keys.push(`login:${ip}`, `register:${ip}`)
+      }
+      await pool.query('DELETE FROM rate_limits WHERE key = ANY($1)', [keys])
     }
-    await pool.query('DELETE FROM rate_limits WHERE key = ANY($1)', [keys])
   }
   await pool.end()
 })

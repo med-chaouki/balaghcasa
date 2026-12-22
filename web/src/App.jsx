@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { GeoJSON, MapContainer, Marker, Popup, TileLayer, useMapEvents } from 'react-leaflet'
+import { GeoJSON, MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import AuthForm from './components/AuthForm.jsx'
+import ReportMarkers from './components/ReportMarkers.jsx'
+import ReportSheet from './components/ReportSheet.jsx'
+import { escapeHtml, REPORT_STATUS_META, REPORT_STATUS_ORDER } from './lib/reportStatus.js'
 import './App.css'
 
 const CASABLANCA_CENTER = [33.5731, -7.5898]
@@ -33,7 +36,7 @@ const HOVER_STYLE = {
 const pinIcon = L.divIcon({
   className: 'pin-icon-wrapper',
   html: `<svg width="28" height="38" viewBox="0 0 28 38" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <path d="M14 1C6.82 1 1 6.82 1 14C1 23.75 14 37 14 37C14 37 27 23.75 27 14C27 6.82 21.18 1 14 1Z" fill="#dc2626" stroke="#ffffff" stroke-width="2"/>
+    <path d="M14 1C6.82 1 1 6.82 1 14C1 23.75 14 37 14 37C14 37 27 23.75 27 14C27 6.82 21.18 1 14 1Z" fill="#0f766e" stroke="#ffffff" stroke-width="2"/>
     <circle cx="14" cy="14" r="5" fill="#ffffff"/>
   </svg>`,
   iconSize: [28, 38],
@@ -41,14 +44,16 @@ const pinIcon = L.divIcon({
   popupAnchor: [0, -34],
 })
 
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
+const reportDraftPinIcon = L.divIcon({
+  className: 'pin-icon-wrapper',
+  html: `<svg width="32" height="44" viewBox="0 0 28 38" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M14 1C6.82 1 1 6.82 1 14C1 23.75 14 37 14 37C14 37 27 23.75 27 14C27 6.82 21.18 1 14 1Z" fill="#dc2626" stroke="#ffffff" stroke-width="2.2"/>
+    <circle cx="14" cy="14" r="5.5" fill="#ffffff"/>
+  </svg>`,
+  iconSize: [32, 44],
+  iconAnchor: [16, 43],
+  popupAnchor: [0, -38],
+})
 
 function getViewFromPath() {
   const path = window.location.pathname
@@ -57,12 +62,28 @@ function getViewFromPath() {
   return 'map'
 }
 
-function MapClickHandler({ onSelect }) {
+function MapEventsBridge({ onSelect, onBoundsChange, mapRef }) {
+  const map = useMap()
+
+  useEffect(() => {
+    mapRef.current = map
+    onBoundsChange(map.getBounds())
+    return () => {
+      if (mapRef.current === map) {
+        mapRef.current = null
+      }
+    }
+  }, [map, mapRef, onBoundsChange])
+
   useMapEvents({
     click(event) {
       onSelect(event.latlng)
     },
+    moveend() {
+      onBoundsChange(map.getBounds())
+    },
   })
+
   return null
 }
 
@@ -71,14 +92,30 @@ function App() {
   // Access token is kept strictly in React memory (never localStorage/sessionStorage).
   const [accessToken, setAccessToken] = useState(null)
   const [user, setUser] = useState(null)
+  const [pendingReportAfterLogin, setPendingReportAfterLogin] = useState(false)
 
   const [arrondissements, setArrondissements] = useState(null)
+  const [categories, setCategories] = useState([])
+  const [reports, setReports] = useState(null)
   const [loadError, setLoadError] = useState(null)
+  const [legendOpen, setLegendOpen] = useState(false)
+
   const [pin, setPin] = useState(null)
   const [locateState, setLocateState] = useState({ status: 'idle' })
 
+  const [reportOpen, setReportOpen] = useState(false)
+  const [reportPin, setReportPin] = useState(null)
+  const [reportLocateState, setReportLocateState] = useState({ status: 'idle' })
+  const [gpsLoading, setGpsLoading] = useState(false)
+  const [gpsError, setGpsError] = useState(null)
+
+  const mapRef = useRef(null)
   const markerRef = useRef(null)
   const locateAbortRef = useRef(null)
+  const reportLocateAbortRef = useRef(null)
+  const reportsAbortRef = useRef(null)
+  const reportsDebounceRef = useRef(null)
+  const lastBoundsRef = useRef(null)
 
   const navigate = useCallback((nextView) => {
     const nextPath =
@@ -130,22 +167,127 @@ function App() {
         setLoadError('Impossible de charger les arrondissements.')
       })
 
+    fetch('/api/categories', { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) setCategories(data)
+      })
+      .catch(() => {})
+
     return () => controller.abort()
   }, [])
 
+  const fetchReportsForBounds = useCallback((bounds) => {
+    if (!bounds) return
+    lastBoundsRef.current = bounds
+
+    if (reportsAbortRef.current) {
+      reportsAbortRef.current.abort()
+    }
+    const controller = new AbortController()
+    reportsAbortRef.current = controller
+
+    const bbox = [
+      bounds.getWest().toFixed(6),
+      bounds.getSouth().toFixed(6),
+      bounds.getEast().toFixed(6),
+      bounds.getNorth().toFixed(6),
+    ].join(',')
+
+    const params = new URLSearchParams({ bbox, limit: '500' })
+    fetch(`/api/reports?${params.toString()}`, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json()
+      })
+      .then((data) => {
+        if (data && data.type === 'FeatureCollection') {
+          setReports(data)
+        }
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return
+      })
+  }, [])
+
+  const handleBoundsChange = useCallback(
+    (bounds) => {
+      if (reportsDebounceRef.current) {
+        clearTimeout(reportsDebounceRef.current)
+      }
+      reportsDebounceRef.current = setTimeout(() => {
+        fetchReportsForBounds(bounds)
+      }, 200)
+    },
+    [fetchReportsForBounds]
+  )
+
   useEffect(() => {
-    if (pin && markerRef.current) {
+    return () => {
+      if (reportsDebounceRef.current) clearTimeout(reportsDebounceRef.current)
+      if (reportsAbortRef.current) reportsAbortRef.current.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!reportOpen && pin && markerRef.current) {
       markerRef.current.openPopup()
     }
-  }, [pin, locateState])
+  }, [pin, locateState, reportOpen])
+
+  const locateCoords = useCallback((lat, lng, setTargetState, abortRef) => {
+    setTargetState({ status: 'loading' })
+    if (abortRef.current) {
+      abortRef.current.abort()
+    }
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    const params = new URLSearchParams({
+      lat: lat.toFixed(6),
+      lng: lng.toFixed(6),
+    })
+
+    fetch(`/api/locate?${params.toString()}`, { signal: controller.signal })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}))
+        if (res.status === 422) {
+          setTargetState({
+            status: 'outside',
+            message: body.error || 'Position hors de la zone couverte.',
+          })
+          return
+        }
+        if (!res.ok) {
+          throw new Error(body.error || `HTTP ${res.status}`)
+        }
+        setTargetState({
+          status: 'found',
+          data: body,
+        })
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return
+        setTargetState({
+          status: 'error',
+          message: 'Erreur lors de la localisation.',
+        })
+      })
+  }, [])
 
   const handleAuthSuccess = useCallback(
     (token, nextUser) => {
       setAccessToken(token)
       setUser(nextUser)
       navigate('map')
+      if (pendingReportAfterLogin) {
+        setPendingReportAfterLogin(false)
+        setReportOpen(true)
+        setPin(null)
+        setGpsError(null)
+      }
     },
-    [navigate]
+    [navigate, pendingReportAfterLogin]
   )
 
   const handleLogout = useCallback(async () => {
@@ -158,51 +300,94 @@ function App() {
     } finally {
       setAccessToken(null)
       setUser(null)
+      setReportOpen(false)
+      setReportPin(null)
+      setReportLocateState({ status: 'idle' })
     }
   }, [accessToken])
 
-  const handleMapClick = useCallback((latlng) => {
-    const { lat, lng } = latlng
-    setPin([lat, lng])
-    setLocateState({ status: 'loading' })
-
-    if (locateAbortRef.current) {
-      locateAbortRef.current.abort()
+  const handleOpenReport = useCallback(() => {
+    if (!user || !accessToken) {
+      setPendingReportAfterLogin(true)
+      navigate('login')
+      return
     }
-    const controller = new AbortController()
-    locateAbortRef.current = controller
+    setPin(null)
+    setGpsError(null)
+    setReportOpen(true)
+  }, [user, accessToken, navigate])
 
-    const params = new URLSearchParams({
-      lat: lat.toFixed(6),
-      lng: lng.toFixed(6),
-    })
-
-    fetch(`/api/locate?${params.toString()}`, { signal: controller.signal })
-      .then(async (res) => {
-        const body = await res.json().catch(() => ({}))
-        if (res.status === 422) {
-          setLocateState({
-            status: 'outside',
-            message: body.error || 'outside covered area',
-          })
-          return
-        }
-        if (!res.ok) {
-          throw new Error(body.error || `HTTP ${res.status}`)
-        }
-        setLocateState({
-          status: 'found',
-          data: body,
-        })
-      })
-      .catch((err) => {
-        if (err.name === 'AbortError') return
-        setLocateState({
-          status: 'error',
-          message: 'Erreur lors de la localisation.',
-        })
-      })
+  const handleCloseReport = useCallback(() => {
+    setReportOpen(false)
+    setReportPin(null)
+    setReportLocateState({ status: 'idle' })
+    setGpsError(null)
+    setGpsLoading(false)
   }, [])
+
+  const handleMapClick = useCallback(
+    (latlng) => {
+      const { lat, lng } = latlng
+      if (reportOpen) {
+        setGpsError(null)
+        setReportPin([lat, lng])
+        locateCoords(lat, lng, setReportLocateState, reportLocateAbortRef)
+        return
+      }
+
+      setPin([lat, lng])
+      locateCoords(lat, lng, setLocateState, locateAbortRef)
+    },
+    [reportOpen, locateCoords]
+  )
+
+  const handleReportPinDragEnd = useCallback(
+    (event) => {
+      const { lat, lng } = event.target.getLatLng()
+      setGpsError(null)
+      setReportPin([lat, lng])
+      locateCoords(lat, lng, setReportLocateState, reportLocateAbortRef)
+    },
+    [locateCoords]
+  )
+
+  const handleUseGps = useCallback(() => {
+    setGpsError(null)
+    if (!navigator.geolocation) {
+      setGpsError('La géolocalisation n’est pas prise en charge par ce navigateur.')
+      return
+    }
+
+    setGpsLoading(true)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude: lat, longitude: lng } = position.coords
+        setGpsLoading(false)
+        setReportPin([lat, lng])
+        locateCoords(lat, lng, setReportLocateState, reportLocateAbortRef)
+        if (mapRef.current) {
+          mapRef.current.setView([lat, lng], Math.max(mapRef.current.getZoom(), 16), {
+            animate: true,
+          })
+        }
+      },
+      (err) => {
+        setGpsLoading(false)
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsError('Accès à la position refusé. Touchez la carte pour placer le repère.')
+        } else if (err.code === err.TIMEOUT) {
+          setGpsError('Délai de localisation dépassé. Réessayez ou touchez la carte.')
+        } else {
+          setGpsError('Impossible d’obtenir votre position GPS.')
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
+    )
+  }, [locateCoords])
+
+  const handleReportSubmitted = useCallback(() => {
+    fetchReportsForBounds(mapRef.current?.getBounds() || lastBoundsRef.current)
+  }, [fetchReportsForBounds])
 
   const onEachArrondissement = useCallback((feature, layer) => {
     const { name_fr, name_ar } = feature.properties || {}
@@ -278,7 +463,10 @@ function App() {
           mode={view}
           onSuccess={handleAuthSuccess}
           onSwitchMode={(nextMode) => navigate(nextMode)}
-          onCancel={() => navigate('map')}
+          onCancel={() => {
+            setPendingReportAfterLogin(false)
+            navigate('map')
+          }}
         />
       ) : (
         <main className="map-wrapper">
@@ -301,9 +489,24 @@ function App() {
               />
             )}
 
-            <MapClickHandler onSelect={handleMapClick} />
+            <ReportMarkers featureCollection={reports} />
 
-            {pin && (
+            <MapEventsBridge
+              onSelect={handleMapClick}
+              onBoundsChange={handleBoundsChange}
+              mapRef={mapRef}
+            />
+
+            {reportOpen && reportPin && (
+              <Marker
+                position={reportPin}
+                icon={reportDraftPinIcon}
+                draggable
+                eventHandlers={{ dragend: handleReportPinDragEnd }}
+              />
+            )}
+
+            {!reportOpen && pin && (
               <Marker position={pin} icon={pinIcon} ref={markerRef}>
                 <Popup autoPan>
                   <div className="locate-popup">
@@ -332,6 +535,66 @@ function App() {
               </Marker>
             )}
           </MapContainer>
+
+          {!reportOpen && (
+            <>
+              <button
+                type="button"
+                className="report-fab"
+                onClick={handleOpenReport}
+              >
+                + Signaler un problème
+              </button>
+
+              <div className="legend-container">
+                {legendOpen && (
+                  <div className="legend-panel" role="region" aria-label="Légende des statuts">
+                    {REPORT_STATUS_ORDER.map((statusKey) => {
+                      const meta = REPORT_STATUS_META[statusKey]
+                      return (
+                        <div key={statusKey} className="legend-row">
+                          <span
+                            className="legend-dot"
+                            style={{ background: meta.color }}
+                          />
+                          <span>{meta.label}</span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="legend-toggle"
+                  onClick={() => setLegendOpen((open) => !open)}
+                  aria-expanded={legendOpen}
+                >
+                  {legendOpen ? 'Masquer légende' : 'Légende'}
+                </button>
+              </div>
+            </>
+          )}
+
+          {reportOpen && (
+            <ReportSheet
+              accessToken={accessToken}
+              categories={categories}
+              reportPin={reportPin}
+              locateState={reportLocateState}
+              onUseGps={handleUseGps}
+              gpsLoading={gpsLoading}
+              gpsError={gpsError}
+              onClose={handleCloseReport}
+              onSubmitted={handleReportSubmitted}
+              onRequireLogin={() => {
+                setAccessToken(null)
+                setUser(null)
+                setReportOpen(false)
+                setPendingReportAfterLogin(true)
+                navigate('login')
+              }}
+            />
+          )}
 
           {loadError && (
             <div className="map-error-toast" role="alert">

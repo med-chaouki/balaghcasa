@@ -6,6 +6,8 @@ import categoriesRouter from './routes/categories.js'
 import arrondissementsRouter from './routes/arrondissements.js'
 import locateRouter from './routes/locate.js'
 import authRouter from './routes/auth.js'
+import uploadsRouter from './routes/uploads.js'
+import reportsRouter from './routes/reports.js'
 
 const app = express()
 
@@ -18,6 +20,8 @@ app.use('/api', categoriesRouter)
 app.use('/api', arrondissementsRouter)
 app.use('/api', locateRouter)
 app.use('/api', authRouter)
+app.use('/api', uploadsRouter)
+app.use('/api', reportsRouter)
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' })

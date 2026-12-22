@@ -6,7 +6,7 @@
     "dev:api": "node server/dev.js",
     "db:migrate": "node db/migrate.js",
     "create-user": "node scripts/create-user.js",
-    "test": "node --test"
+    "test": "node scripts/assert-dev-db.js && node --test"
   },
   "dependencies": {
     "@neon/config": "^1.18.2",
