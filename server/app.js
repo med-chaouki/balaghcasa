@@ -1,11 +1,17 @@
 import express from 'express'
 import healthRouter from './routes/health.js'
+import categoriesRouter from './routes/categories.js'
+import arrondissementsRouter from './routes/arrondissements.js'
+import locateRouter from './routes/locate.js'
 
 const app = express()
 
 app.use(express.json())
 
 app.use('/api', healthRouter)
+app.use('/api', categoriesRouter)
+app.use('/api', arrondissementsRouter)
+app.use('/api', locateRouter)
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' })
