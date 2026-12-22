@@ -86,6 +86,7 @@ const EXACT_API_ERROR_KEYS = {
   'URL de photo invalide : seule une image du dossier Cloudinary autorisé est acceptée.':
     'apiErrors.invalidPhotoUrl',
   'Identifiant client déjà utilisé.': 'apiErrors.clientUuidInUse',
+  'client_uuid invalide.': 'apiErrors.clientUuidInvalid',
   'La description ne peut pas dépasser 500 caractères.': 'apiErrors.descriptionTooLong',
   'La note ne peut pas dépasser 1000 caractères.': 'apiErrors.noteTooLong',
   'Paramètres invalides.': 'apiErrors.invalidParams',

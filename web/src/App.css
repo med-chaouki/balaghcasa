@@ -393,6 +393,36 @@
   text-decoration: underline;
 }
 
+@media (max-width: 1100px) {
+  .disclaimer-banner {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 0.45rem;
+  }
+
+  .banner-left {
+    flex: 1 1 100%;
+    align-items: flex-start;
+  }
+
+  .disclaimer-text {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .banner-actions {
+    flex: 1 1 100%;
+    min-width: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .user-pill {
+    margin-inline-end: auto;
+  }
+}
+
 @media (max-width: 640px) {
   .disclaimer-banner {
     flex-wrap: wrap;
@@ -408,6 +438,7 @@
   .disclaimer-text {
     font-size: 0.76rem;
     text-align: end;
+    overflow-wrap: anywhere;
   }
 
   .banner-actions {
@@ -418,7 +449,7 @@
 
   .user-pill {
     margin-inline-end: auto;
-    max-width: 60%;
+    max-width: min(60%, 240px);
   }
 
   .auth-card {
@@ -549,6 +580,92 @@
 
 .report-fab:active {
   transform: translateX(-50%) scale(0.98);
+}
+
+.offline-queue {
+  position: fixed;
+  inset-inline-start: 0.8rem;
+  bottom: calc(0.8rem + env(safe-area-inset-bottom, 0px));
+  z-index: 980;
+  width: min(360px, calc(100vw - 1.6rem));
+  max-height: min(42vh, 360px);
+  overflow: auto;
+  padding: 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
+  color: #0f172a;
+  font-size: 0.82rem;
+}
+
+.offline-queue-header,
+.offline-queue-item,
+.offline-queue-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.offline-queue-header > div,
+.offline-queue-item-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.offline-queue-header > div > span,
+.offline-queue-item-copy > span {
+  color: #475569;
+  font-size: 0.75rem;
+}
+
+.offline-queue-list {
+  display: grid;
+  gap: 0.65rem;
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+
+.offline-queue-item {
+  align-items: flex-start;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 0.55rem;
+}
+
+.offline-queue-item-copy {
+  overflow-wrap: anywhere;
+}
+
+.offline-queue-item-actions {
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.offline-queue-error {
+  color: #b91c1c !important;
+}
+
+.offline-queue-note,
+.offline-location-note {
+  display: block;
+  margin: 0.45rem 0 0;
+  color: #475569;
+  font-size: 0.76rem;
+}
+
+.offline-send-all {
+  min-height: 34px;
+  padding: 0.4rem 0.7rem;
+  font-size: 0.78rem;
+}
+
+.offline-delete {
+  color: #b91c1c;
 }
 
 /* Legend control */

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getLocalizedCategoryName, getLocalizedField, translateApiError } from '../i18n.js'
 import { resizeAndStripPhoto } from '../lib/imageUtils.js'
+import { queueReport, sendQueuedReport } from '../lib/offlineReports.js'
 import { formatDate, getStatusMeta } from '../lib/reportStatus.js'
 
 function createClientUuid() {
@@ -17,6 +18,7 @@ function createClientUuid() {
 
 export default function ReportSheet({
   accessToken,
+  ownerId,
   categories,
   reportPin,
   locateState,
@@ -25,6 +27,8 @@ export default function ReportSheet({
   gpsError,
   onClose,
   onSubmitted,
+  onQueueChanged,
+  onSendQueued,
   onRequireLogin,
 }) {
   const { t, i18n } = useTranslation()
@@ -34,12 +38,12 @@ export default function ReportSheet({
   const [category, setCategory] = useState('')
   const [description, setDescription] = useState('')
   const [photo, setPhoto] = useState(null) // { blob, width, height, sizeBytes, previewUrl }
-  const [uploadedPhotoUrl, setUploadedPhotoUrl] = useState(null)
   const [photoProcessing, setPhotoProcessing] = useState(false)
   const [nearbyReports, setNearbyReports] = useState([])
   const [error, setError] = useState(null)
   const [progressKey, setProgressKey] = useState('')
   const [createdReport, setCreatedReport] = useState(null)
+  const [queuedError, setQueuedError] = useState(null)
 
   const clientUuidRef = useRef(createClientUuid())
   const fileInputRef = useRef(null)
@@ -74,7 +78,6 @@ export default function ReportSheet({
         URL.revokeObjectURL(photo.previewUrl)
       }
       setPhoto(processed)
-      setUploadedPhotoUrl(null)
     } catch (err) {
       setError(
         err?.i18nKey ? t(err.i18nKey) : err?.message || t('report.photoPrepareError')
@@ -92,96 +95,51 @@ export default function ReportSheet({
       URL.revokeObjectURL(photo.previewUrl)
     }
     setPhoto(null)
-    setUploadedPhotoUrl(null)
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
   }
 
-  async function uploadPhotoIfNeeded() {
-    if (!photo) return null
-    if (uploadedPhotoUrl) return uploadedPhotoUrl
-
-    setProgressKey('report.uploadingPhoto')
-    const sigRes = await fetch('/api/uploads/signature', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
-    })
-
-    if (sigRes.status === 401) {
-      onRequireLogin()
-      throw new Error(t('report.sessionExpired'))
-    }
-
-    const sig = await sigRes.json().catch(() => ({}))
-    if (!sigRes.ok) {
-      throw new Error(translateApiError(sig.error, t, 'report.uploadPrepareError'))
-    }
-
-    const formData = new FormData()
-    formData.append('file', photo.blob, 'report.jpg')
-    formData.append('api_key', sig.apiKey)
-    formData.append('timestamp', String(sig.timestamp))
-    formData.append('signature', sig.signature)
-    formData.append('folder', sig.folder)
-    formData.append('allowed_formats', sig.allowedFormats.join(','))
-
-    const uploadRes = await fetch(sig.uploadUrl, {
-      method: 'POST',
-      body: formData,
-    })
-
-    const uploadBody = await uploadRes.json().catch(() => ({}))
-    if (!uploadRes.ok || !uploadBody.secure_url) {
-      throw new Error(uploadBody?.error?.message || t('report.uploadFailed'))
-    }
-
-    setUploadedPhotoUrl(uploadBody.secure_url)
-    return uploadBody.secure_url
-  }
-
   async function submitReport() {
     setError(null)
+    setQueuedError(null)
     setStep('submitting')
 
     try {
-      const photoUrl = await uploadPhotoIfNeeded()
+      const draft = {
+        clientUuid: clientUuidRef.current,
+        ownerId,
+        category,
+        lat: reportPin[0],
+        lng: reportPin[1],
+        description: description.trim() || null,
+        photoBlob: photo?.blob || null,
+      }
+      await queueReport(draft)
+      onQueueChanged?.()
+      setStep('queued')
+      if (!navigator.onLine || !accessToken) return
 
       setProgressKey('report.savingReport')
-      const res = await fetch('/api/reports', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          category,
-          lat: reportPin[0],
-          lng: reportPin[1],
-          description: description.trim() || null,
-          photo_url: photoUrl,
-          client_uuid: clientUuidRef.current,
-        }),
-      })
-
-      if (res.status === 401) {
+      const result = onSendQueued
+        ? await onSendQueued(draft)
+        : await sendQueuedReport(draft, accessToken)
+      onQueueChanged?.()
+      if (result?.status === 'sent') {
+        setCreatedReport(result.report)
+        setStep('success')
+        onSubmitted(result.report)
+      } else if (result?.status === 'rejected') {
+        const translatedError = translateApiError(result.error, t, 'offline.unknownServerError')
+        setQueuedError(
+          `${translatedError === result.error ? t('offline.unknownServerError') : translatedError}${result.httpStatus ? ` (${t('offline.httpStatus', { status: result.httpStatus })})` : ''}`
+        )
+      } else if (result?.status === 'needsLogin') {
         onRequireLogin()
-        return
       }
-
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setStep('details')
-        setError(translateApiError(body.error, t, 'report.saveError'))
-        return
-      }
-
-      setCreatedReport(body)
-      setStep('success')
-      onSubmitted(body)
-    } catch (err) {
+    } catch {
       setStep('details')
-      setError(err?.message || t('report.submitError'))
+      setError(t('offline.saveFailed'))
     } finally {
       setProgressKey('')
     }
@@ -249,6 +207,7 @@ export default function ReportSheet({
           {step === 'details' && t('report.stepDetails')}
           {step === 'nearby' && t('report.stepNearby')}
           {step === 'submitting' && t('report.stepSubmitting')}
+          {step === 'queued' && t('offline.stepQueued')}
           {step === 'success' && t('report.stepSuccess')}
         </h2>
         <button
@@ -288,6 +247,9 @@ export default function ReportSheet({
               {locateState.status === 'found' && (
                 <div>
                   <strong className="locate-title">{locatedPrimary}</strong>
+                  {locateState.offline && (
+                    <span className="offline-location-note">{t('offline.locationUnverified')}</span>
+                  )}
                   {locatedSecondary && (
                     <span className="report-arr-ar" dir="auto">
                       {' '}— {locatedSecondary}
@@ -504,6 +466,20 @@ export default function ReportSheet({
         <div className="report-sheet-body report-submitting">
           <div className="report-spinner" aria-hidden="true" />
           <p>{progressKey ? t(progressKey) : t('report.stepSubmitting')}</p>
+        </div>
+      )}
+
+      {step === 'queued' && (
+        <div className="report-sheet-body">
+          <div className="report-success-box">
+            <strong>{t('offline.savedTitle')}</strong>
+            <p>{queuedError || t('offline.savedDescription')}</p>
+          </div>
+          <div className="report-actions">
+            <button type="button" className="report-btn-primary" onClick={onClose}>
+              {t('common.backToMap')}
+            </button>
+          </div>
         </div>
       )}
 

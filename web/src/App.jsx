@@ -6,10 +6,21 @@ import 'leaflet/dist/leaflet.css'
 import AuthForm from './components/AuthForm.jsx'
 import Dashboard from './components/Dashboard.jsx'
 import MyReports from './components/MyReports.jsx'
+import OfflineQueue from './components/OfflineQueue.jsx'
 import ReportMarkers from './components/ReportMarkers.jsx'
 import ReportSheet from './components/ReportSheet.jsx'
 import { getLocalizedField, translateApiError } from './i18n.js'
 import { escapeHtml, getStatusColor, REPORT_STATUS_ORDER } from './lib/reportStatus.js'
+import { getCachedLocateResult } from './lib/offlineLocation.js'
+import {
+  clearOfflineIdentity,
+  deleteQueuedReport,
+  getOfflineIdentity,
+  listQueuedReports,
+  saveOfflineIdentity,
+  sendQueuedReport,
+} from './lib/offlineReports.js'
+import { sendOwnedQueue } from './lib/offlineQueueRules.js'
 import './App.css'
 
 const CASABLANCA_CENTER = [33.5731, -7.5898]
@@ -96,6 +107,7 @@ function App() {
   const [accessToken, setAccessToken] = useState(null)
   const [user, setUser] = useState(null)
   const [authChecked, setAuthChecked] = useState(false)
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   const [pendingReportAfterLogin, setPendingReportAfterLogin] = useState(false)
   const [pendingDashboardAfterLogin, setPendingDashboardAfterLogin] = useState(false)
   const [pendingMyReportsAfterLogin, setPendingMyReportsAfterLogin] = useState(false)
@@ -105,6 +117,8 @@ function App() {
   const [reports, setReports] = useState(null)
   const [loadErrorKey, setLoadErrorKey] = useState(null)
   const [legendOpen, setLegendOpen] = useState(false)
+  const [queuedReports, setQueuedReports] = useState([])
+  const [sendingReportId, setSendingReportId] = useState(null)
 
   const [pin, setPin] = useState(null)
   const [locateState, setLocateState] = useState({ status: 'idle' })
@@ -149,25 +163,43 @@ function App() {
   // Silently try to restore session from the httpOnly refresh cookie on load.
   useEffect(() => {
     const controller = new AbortController()
-    fetch('/api/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return
-        const body = await res.json()
-        setAccessToken(body.accessToken)
-        setUser(body.user)
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setAuthChecked(true)
+    async function restoreSession() {
+      try {
+        const res = await fetch('/api/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          signal: controller.signal,
+        })
+        if (res.ok) {
+          const body = await res.json()
+          setAccessToken(body.accessToken)
+          setUser(body.user)
+          await saveOfflineIdentity(body.user)
+          return
         }
-      })
+      } catch (error) {
+        if (error.name === 'AbortError') return
+      }
+
+      const identity = await getOfflineIdentity().catch(() => null)
+      if (!controller.signal.aborted && identity) setUser(identity)
+    }
+
+    restoreSession().finally(() => {
+      if (!controller.signal.aborted) setAuthChecked(true)
+    })
 
     return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const updateOnline = () => setIsOnline(navigator.onLine)
+    window.addEventListener('online', updateOnline)
+    window.addEventListener('offline', updateOnline)
+    return () => {
+      window.removeEventListener('online', updateOnline)
+      window.removeEventListener('offline', updateOnline)
+    }
   }, [])
 
   useEffect(() => {
@@ -255,6 +287,10 @@ function App() {
   }, [pin, locateState, reportOpen])
 
   const locateCoords = useCallback((lat, lng, setTargetState, abortRef) => {
+    if (!navigator.onLine) {
+      setTargetState(getCachedLocateResult(arrondissements, lat, lng))
+      return
+    }
     setTargetState({ status: 'loading' })
     if (abortRef.current) {
       abortRef.current.abort()
@@ -287,17 +323,19 @@ function App() {
       })
       .catch((err) => {
         if (err.name === 'AbortError') return
-        setTargetState({
-          status: 'error',
-          rawError: err.message || '',
-        })
+        if (err instanceof TypeError || !navigator.onLine) {
+          setTargetState(getCachedLocateResult(arrondissements, lat, lng))
+        } else {
+          setTargetState({ status: 'error', rawError: err.message || '' })
+        }
       })
-  }, [])
+  }, [arrondissements])
 
   const handleAuthSuccess = useCallback(
     (token, nextUser) => {
       setAccessToken(token)
       setUser(nextUser)
+      saveOfflineIdentity(nextUser).catch(() => {})
       if (pendingDashboardAfterLogin) {
         setPendingDashboardAfterLogin(false)
         setPendingMyReportsAfterLogin(false)
@@ -332,6 +370,7 @@ function App() {
     } finally {
       setAccessToken(null)
       setUser(null)
+      await clearOfflineIdentity().catch(() => {})
       setReportOpen(false)
       setReportPin(null)
       setReportLocateState({ status: 'idle' })
@@ -344,7 +383,8 @@ function App() {
   }, [accessToken, view, navigate])
 
   const handleOpenReport = useCallback(() => {
-    if (!user || !accessToken) {
+    const canDraftOffline = Boolean(user?.offlineOnly && !navigator.onLine)
+    if (!user || (!accessToken && !canDraftOffline)) {
       setPendingReportAfterLogin(true)
       navigate('login')
       return
@@ -426,6 +466,69 @@ function App() {
     fetchReportsForBounds(mapRef.current?.getBounds() || lastBoundsRef.current)
   }, [fetchReportsForBounds])
 
+  const refreshQueuedReports = useCallback(async (ownerId = user?.id) => {
+    if (!ownerId) {
+      setQueuedReports([])
+      return
+    }
+    const records = await listQueuedReports(ownerId).catch(() => [])
+    setQueuedReports(records)
+  }, [user?.id])
+
+  const sendQueued = useCallback(async (selectedReport) => {
+    if (!user?.id) return
+    if (!accessToken) {
+      navigate('login')
+      return
+    }
+
+    const records = selectedReport
+      ? [selectedReport]
+      : await listQueuedReports(user.id).catch(() => [])
+    const outcomes = await sendOwnedQueue(records, user.id, async (report) => {
+      setSendingReportId(report.clientUuid)
+      return sendQueuedReport(report, accessToken, (updated) => {
+        setQueuedReports((current) => current.map((item) =>
+          item.clientUuid === updated.clientUuid ? updated : item
+        ))
+      })
+    })
+    for (const { result } of outcomes) {
+      if (result.status === 'sent') handleReportSubmitted()
+      if (result.status === 'needsLogin') {
+        setAccessToken(null)
+        setUser((current) => current
+          ? { id: current.id, email: current.email, offlineOnly: true }
+          : null
+        )
+        navigate('login')
+        break
+      }
+    }
+    setSendingReportId(null)
+    await refreshQueuedReports(user.id)
+    return outcomes.find((item) => item.clientUuid === selectedReport?.clientUuid)?.result || null
+  }, [accessToken, handleReportSubmitted, navigate, refreshQueuedReports, user])
+
+  const handleDeleteQueued = useCallback(async (clientUuid) => {
+    if (!user?.id) return
+    await deleteQueuedReport(clientUuid, user.id)
+    await refreshQueuedReports(user.id)
+  }, [refreshQueuedReports, user?.id])
+
+  useEffect(() => {
+    if (!user?.id) {
+      setQueuedReports([])
+      return
+    }
+    refreshQueuedReports(user.id)
+  }, [refreshQueuedReports, user?.id])
+
+  useEffect(() => {
+    if (!accessToken || !user?.id || !isOnline) return
+    sendQueued()
+  }, [accessToken, isOnline, sendQueued, user?.id])
+
   const onEachArrondissement = useCallback(
     (feature, layer) => {
       const props = feature.properties || {}
@@ -475,7 +578,9 @@ function App() {
       : locateState.status === 'error'
         ? {
             status: 'error',
-            message: translateApiError(locateState.rawError, t, 'map.locateError'),
+            message: locateState.offline
+              ? t(`offline.${locateState.offlineReason === 'boundariesUnavailable' ? 'boundariesUnavailable' : 'locationVerifyFailed'}`)
+              : translateApiError(locateState.rawError, t, 'map.locateError'),
           }
         : locateState
 
@@ -488,7 +593,9 @@ function App() {
       : reportLocateState.status === 'error'
         ? {
             status: 'error',
-            message: translateApiError(reportLocateState.rawError, t, 'map.locateError'),
+            message: reportLocateState.offline
+              ? t(`offline.${reportLocateState.offlineReason === 'boundariesUnavailable' ? 'boundariesUnavailable' : 'locationVerifyFailed'}`)
+              : translateApiError(reportLocateState.rawError, t, 'map.locateError'),
           }
         : reportLocateState
 
@@ -564,7 +671,9 @@ function App() {
               <div className="user-pill" title={user.email}>
                 <span className="user-email" dir="ltr">{user.email}</span>
                 <span className="role-badge">
-                  {t(`roles.${user.role}`, { defaultValue: user.role })}
+                  {user.offlineOnly
+                    ? t('offline.accountStored')
+                    : t(`roles.${user.role}`, { defaultValue: user.role })}
                 </span>
               </div>
               <button type="button" className="nav-btn" onClick={handleLogout}>
@@ -591,6 +700,19 @@ function App() {
           )}
         </nav>
       </header>
+
+      <OfflineQueue
+        reports={queuedReports}
+        isOnline={isOnline}
+        canSend={Boolean(accessToken && user?.id)}
+        sendingId={sendingReportId}
+        onSend={sendQueued}
+        onDelete={handleDeleteQueued}
+        onLogin={() => {
+          setPendingReportAfterLogin(false)
+          navigate('login')
+        }}
+      />
 
       {view === 'login' || view === 'register' ? (
         <AuthForm
@@ -831,6 +953,7 @@ function App() {
           {reportOpen && (
             <ReportSheet
               accessToken={accessToken}
+              ownerId={user?.id}
               categories={categories}
               reportPin={reportPin}
               locateState={resolvedReportLocateState}
@@ -839,11 +962,16 @@ function App() {
               gpsError={gpsErrorKey ? t(gpsErrorKey) : null}
               onClose={handleCloseReport}
               onSubmitted={handleReportSubmitted}
+              onQueueChanged={() => refreshQueuedReports(user?.id)}
+              onSendQueued={sendQueued}
               onRequireLogin={() => {
                 setAccessToken(null)
-                setUser(null)
+                setUser((current) => current
+                  ? { id: current.id, email: current.email, offlineOnly: true }
+                  : null
+                )
                 setReportOpen(false)
-                setPendingReportAfterLogin(true)
+                setPendingReportAfterLogin(false)
                 navigate('login')
               }}
             />

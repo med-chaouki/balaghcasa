@@ -120,6 +120,21 @@ describe('Uploads signature and report submission', () => {
   let primaryClientUuid
   let approvedReportId
 
+  it('enforces a unique database constraint on reports.client_uuid', async () => {
+    const constraint = await pool.query(`
+      SELECT con.conname
+      FROM pg_constraint con
+      JOIN pg_attribute att
+        ON att.attrelid = con.conrelid
+       AND att.attnum = ANY(con.conkey)
+      WHERE con.conrelid = 'reports'::regclass
+        AND con.contype = 'u'
+        AND att.attname = 'client_uuid'
+        AND cardinality(con.conkey) = 1
+    `)
+    assert.equal(constraint.rows.length, 1, 'reports.client_uuid must have a single-column UNIQUE constraint')
+  })
+
   it('POST /api/uploads/signature requires auth and signs fixed folder without leaking secret', async () => {
     const unauthRes = await fetch(`${baseUrl}/api/uploads/signature`, {
       method: 'POST',
@@ -256,7 +271,7 @@ describe('Uploads signature and report submission', () => {
     assert.equal(res.status, 400)
   })
 
-  it('creates a report with ST_Covers arrondissement, report_history row, and handles repeated client_uuid', async () => {
+  it('creates only one report when the same client_uuid is submitted twice', async () => {
     primaryClientUuid = crypto.randomUUID()
     createdClientUuids.push(primaryClientUuid)
 
@@ -315,6 +330,12 @@ describe('Uploads signature and report submission', () => {
     assert.equal(repeatRes.status, 200)
     const repeated = await repeatRes.json()
     assert.equal(repeated.id, primaryReportId)
+
+    const reportCount = await pool.query(
+      'SELECT count(*)::int AS count FROM reports WHERE client_uuid = $1',
+      [primaryClientUuid]
+    )
+    assert.equal(reportCount.rows[0].count, 1)
 
     const historyAfter = await pool.query(
       'SELECT count(*)::int AS cnt FROM report_history WHERE report_id = $1',
