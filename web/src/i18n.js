@@ -1,11 +1,11 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { applyDocumentLanguage } from './documentMetadata.js'
 import fr from './locales/fr.json'
 import ar from './locales/ar.json'
 
 const STORAGE_KEY = 'balaghcasa_lang'
 const SUPPORTED_LANGS = ['fr', 'ar']
-
 function getInitialLanguage() {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY)
@@ -16,14 +16,7 @@ function getInitialLanguage() {
   return 'fr'
 }
 
-export function applyDocumentLanguage(lang) {
-  const normalized = lang === 'ar' ? 'ar' : 'fr'
-  if (typeof document !== 'undefined') {
-    document.documentElement.lang = normalized
-    document.documentElement.dir = normalized === 'ar' ? 'rtl' : 'ltr'
-    document.title = normalized === 'ar' ? 'بلاغ كازا' : 'BalaghCasa'
-  }
-}
+export { applyDocumentLanguage }
 
 const initialLang = getInitialLanguage()
 

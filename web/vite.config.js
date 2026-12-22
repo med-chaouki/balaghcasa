@@ -8,11 +8,11 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['favicon.svg', 'favicon-32.png', 'favicon-16.png', 'apple-touch-icon.png'],
       manifest: {
-        name: 'BalaghCasa',
+        name: 'BalaghCasa – Signalez les problèmes urbains à Casablanca',
         short_name: 'BalaghCasa',
-        description: 'Signalez les problèmes urbains à Casablanca.',
+        description: 'Signalez les problèmes de voirie, d’éclairage ou de propreté à Casablanca et suivez-les sur la carte. Projet indépendant, non officiel.',
         lang: 'fr',
         start_url: '/',
         scope: '/',
@@ -21,7 +21,8 @@ export default defineConfig({
         theme_color: '#0f766e',
         icons: [
           { src: '/pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: '/pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+          { src: '/pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {

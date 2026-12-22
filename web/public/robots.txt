@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /mes-signalements
+Disallow: /login
+Disallow: /register
+
+Sitemap: https://balaghcasa.vercel.app/sitemap.xml

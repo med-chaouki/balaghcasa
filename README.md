@@ -1,8 +1,12 @@
 # BalaghCasa
 
+![BalaghCasa logo](web/public/logo-option-1-fr-light.svg)
+
 **Live site:** [https://balaghcasa.vercel.app](https://balaghcasa.vercel.app) · **Public sign-up is open on the live site.**
 
 BalaghCasa is a French and Arabic civic reporting app for urban issues in Casablanca. Residents can place a report on the map, choose a category, optionally attach a photo, and follow its progress. Staff can review reports in a dashboard.
+
+The option 1 logo is used in the app header, favicon, PWA icons, Apple touch icon, and social preview image. Page title and descriptions follow the selected French or Arabic interface language.
 
 > **Independent project:** BalaghCasa is an independent, unofficial project. It is not a service of the Commune of Casablanca or any other public authority. A report submitted here is not an official complaint.
 
@@ -161,3 +165,5 @@ Screenshots captured from the local app with the Neon dev DÉMO dataset:
 - [Arabic RTL map](docs/screenshots/map-ar.png)
 - [Staff dashboard with heatmap](docs/screenshots/dashboard-heatmap.png)
 - [Offline report queue](docs/screenshots/offline-queue.png)
+- [French header logo and map](docs/screenshots/branding-fr.png)
+- [Arabic header logo and map](docs/screenshots/branding-ar.png)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyDocumentLanguage } from '../web/src/documentMetadata.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const localesDir = path.resolve(__dirname, '../web/src/locales')
@@ -49,5 +50,37 @@ describe('i18n translation files (fr / ar)', () => {
 
     checkNonEmpty(fr, 'fr')
     checkNonEmpty(ar, 'ar')
+  })
+
+  it('updates document title and search/social descriptions for French and Arabic', () => {
+    const meta = new Map()
+    const previousDocument = globalThis.document
+    globalThis.document = {
+      documentElement: { lang: '', dir: '' },
+      title: '',
+      querySelector(selector) {
+        if (!meta.has(selector)) {
+          meta.set(selector, { content: '', setAttribute(_name, value) { this.content = value } })
+        }
+        return meta.get(selector)
+      },
+    }
+
+    try {
+      applyDocumentLanguage('fr')
+      assert.equal(document.title, 'BalaghCasa – Signalez les problèmes urbains à Casablanca')
+      assert.equal(meta.get('meta[name="description"]').content, 'Signalez les problèmes de voirie, d’éclairage ou de propreté à Casablanca et suivez-les sur la carte. Projet indépendant, non officiel.')
+      assert.equal(meta.get('meta[name="twitter:description"]').content, meta.get('meta[name="description"]').content)
+
+      applyDocumentLanguage('ar')
+      assert.equal(document.documentElement.lang, 'ar')
+      assert.equal(document.documentElement.dir, 'rtl')
+      assert.equal(document.title, 'بلاغ كازا – أبلغ عن مشاكل حضرية في الدار البيضاء')
+      assert.equal(meta.get('meta[name="description"]').content, 'أبلغ عن مشاكل الطرق والإنارة والنظافة في الدار البيضاء وتابعها على الخريطة. مشروع مستقل وغير رسمي.')
+      assert.equal(meta.get('meta[property="og:description"]').content, meta.get('meta[name="description"]').content)
+    } finally {
+      if (previousDocument === undefined) delete globalThis.document
+      else globalThis.document = previousDocument
+    }
   })
 })

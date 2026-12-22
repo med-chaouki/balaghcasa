@@ -28,15 +28,19 @@
 }
 
 .disclaimer-brand {
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: #2dd4bf;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
   background: transparent;
   border: none;
   padding: 0;
-  font-size: 0.95rem;
   cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.disclaimer-brand img {
+  display: block;
+  width: 164px;
+  height: auto;
 }
 
 .disclaimer-text {

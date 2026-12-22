@@ -612,7 +612,7 @@ function App() {
             className="disclaimer-brand"
             onClick={() => navigate('map')}
           >
-            {t('app.brand')}
+            <img src="/logo-option-1-fr-dark.svg" alt={t('app.brand')} />
           </button>
           <span className="disclaimer-text">{t('app.disclaimer')}</span>
         </div>
