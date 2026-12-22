@@ -1,6 +1,6 @@
 # BalaghCasa
 
-**Live site:** [https://balaghcasa.vercel.app](https://balaghcasa.vercel.app) · **Public sign-up is closed on the live site.**
+**Live site:** [https://balaghcasa.vercel.app](https://balaghcasa.vercel.app) · **Public sign-up is open on the live site.**
 
 BalaghCasa is a French and Arabic civic reporting app for urban issues in Casablanca. Residents can place a report on the map, choose a category, optionally attach a photo, and follow its progress. Staff can review reports in a dashboard.
 
