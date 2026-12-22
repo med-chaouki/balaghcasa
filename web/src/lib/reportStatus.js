@@ -16,6 +16,19 @@ export const REPORT_STATUS_ORDER = [
   'duplicate',
 ]
 
+export const ALLOWED_STATUS_TRANSITIONS = {
+  new: ['acknowledged', 'rejected', 'duplicate'],
+  acknowledged: ['in_progress'],
+  in_progress: ['resolved'],
+  resolved: ['acknowledged'],
+  rejected: [],
+  duplicate: [],
+}
+
+export const NOTE_REQUIRED_STATUSES = new Set(['rejected', 'duplicate'])
+
+export const OPEN_STATUSES_PARAM = 'new,acknowledged,in_progress'
+
 export function getStatusMeta(status) {
   return REPORT_STATUS_META[status] || { label: status || 'Inconnu', color: '#475569' }
 }

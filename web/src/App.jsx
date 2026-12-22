@@ -3,6 +3,7 @@ import { GeoJSON, MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents }
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import AuthForm from './components/AuthForm.jsx'
+import Dashboard from './components/Dashboard.jsx'
 import ReportMarkers from './components/ReportMarkers.jsx'
 import ReportSheet from './components/ReportSheet.jsx'
 import { escapeHtml, REPORT_STATUS_META, REPORT_STATUS_ORDER } from './lib/reportStatus.js'
@@ -59,6 +60,7 @@ function getViewFromPath() {
   const path = window.location.pathname
   if (path === '/login') return 'login'
   if (path === '/register') return 'register'
+  if (path === '/dashboard' || path.startsWith('/dashboard/')) return 'dashboard'
   return 'map'
 }
 
@@ -92,7 +94,9 @@ function App() {
   // Access token is kept strictly in React memory (never localStorage/sessionStorage).
   const [accessToken, setAccessToken] = useState(null)
   const [user, setUser] = useState(null)
+  const [authChecked, setAuthChecked] = useState(false)
   const [pendingReportAfterLogin, setPendingReportAfterLogin] = useState(false)
+  const [pendingDashboardAfterLogin, setPendingDashboardAfterLogin] = useState(false)
 
   const [arrondissements, setArrondissements] = useState(null)
   const [categories, setCategories] = useState([])
@@ -119,7 +123,13 @@ function App() {
 
   const navigate = useCallback((nextView) => {
     const nextPath =
-      nextView === 'login' ? '/login' : nextView === 'register' ? '/register' : '/'
+      nextView === 'login'
+        ? '/login'
+        : nextView === 'register'
+          ? '/register'
+          : nextView === 'dashboard'
+            ? '/dashboard'
+            : '/'
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath)
     }
@@ -147,6 +157,11 @@ function App() {
         setUser(body.user)
       })
       .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setAuthChecked(true)
+        }
+      })
 
     return () => controller.abort()
   }, [])
@@ -279,6 +294,12 @@ function App() {
     (token, nextUser) => {
       setAccessToken(token)
       setUser(nextUser)
+      if (pendingDashboardAfterLogin) {
+        setPendingDashboardAfterLogin(false)
+        setPendingReportAfterLogin(false)
+        navigate('dashboard')
+        return
+      }
       navigate('map')
       if (pendingReportAfterLogin) {
         setPendingReportAfterLogin(false)
@@ -287,7 +308,7 @@ function App() {
         setGpsError(null)
       }
     },
-    [navigate, pendingReportAfterLogin]
+    [navigate, pendingDashboardAfterLogin, pendingReportAfterLogin]
   )
 
   const handleLogout = useCallback(async () => {
@@ -303,8 +324,12 @@ function App() {
       setReportOpen(false)
       setReportPin(null)
       setReportLocateState({ status: 'idle' })
+      setPendingDashboardAfterLogin(false)
+      if (view === 'dashboard') {
+        navigate('map')
+      }
     }
-  }, [accessToken])
+  }, [accessToken, view, navigate])
 
   const handleOpenReport = useCallback(() => {
     if (!user || !accessToken) {
@@ -412,6 +437,10 @@ function App() {
     })
   }, [])
 
+  const canAccessDashboard = Boolean(
+    user && (user.role === 'agent' || user.role === 'admin')
+  )
+
   return (
     <div className="app-shell">
       <header className="disclaimer-banner" role="banner">
@@ -426,7 +455,25 @@ function App() {
           <span className="disclaimer-text">Projet indépendant, non officiel.</span>
         </div>
 
-        <nav className="banner-actions" aria-label="Compte utilisateur">
+        <nav className="banner-actions" aria-label="Navigation et compte">
+          {view === 'dashboard' && (
+            <button
+              type="button"
+              className="nav-btn"
+              onClick={() => navigate('map')}
+            >
+              Carte
+            </button>
+          )}
+          {canAccessDashboard && (
+            <button
+              type="button"
+              className={`nav-btn${view === 'dashboard' ? ' nav-btn-active' : ' nav-btn-primary'}`}
+              onClick={() => navigate('dashboard')}
+            >
+              Tableau de bord
+            </button>
+          )}
           {user ? (
             <>
               <div className="user-pill" title={user.email}>
@@ -465,9 +512,79 @@ function App() {
           onSwitchMode={(nextMode) => navigate(nextMode)}
           onCancel={() => {
             setPendingReportAfterLogin(false)
+            setPendingDashboardAfterLogin(false)
             navigate('map')
           }}
         />
+      ) : view === 'dashboard' ? (
+        !authChecked ? (
+          <main className="dash-guard-page">
+            <div className="dash-guard-card">
+              <p>Vérification de votre session…</p>
+            </div>
+          </main>
+        ) : !user || !accessToken ? (
+          <main className="dash-guard-page">
+            <div className="dash-guard-card">
+              <h1>Tableau de bord</h1>
+              <p>
+                Connectez-vous avec un compte agent ou administrateur pour accéder à la gestion
+                des signalements.
+              </p>
+              <div className="dash-guard-actions">
+                <button
+                  type="button"
+                  className="auth-submit"
+                  onClick={() => {
+                    setPendingDashboardAfterLogin(true)
+                    navigate('login')
+                  }}
+                >
+                  Se connecter
+                </button>
+                <button
+                  type="button"
+                  className="report-btn-secondary"
+                  onClick={() => navigate('map')}
+                >
+                  Retour à la carte
+                </button>
+              </div>
+            </div>
+          </main>
+        ) : !canAccessDashboard ? (
+          <main className="dash-guard-page">
+            <div className="dash-guard-card">
+              <h1>Accès refusé</h1>
+              <p>
+                Le tableau de bord est réservé aux agents et aux administrateurs.
+              </p>
+              <div className="dash-guard-actions">
+                <button
+                  type="button"
+                  className="auth-submit"
+                  onClick={() => navigate('map')}
+                >
+                  Retour à la carte
+                </button>
+              </div>
+            </div>
+          </main>
+        ) : (
+          <Dashboard
+            accessToken={accessToken}
+            user={user}
+            arrondissements={arrondissements}
+            categories={categories}
+            onRequireLogin={() => {
+              setAccessToken(null)
+              setUser(null)
+              setPendingDashboardAfterLogin(true)
+              navigate('login')
+            }}
+            onPublicDataChanged={handleReportSubmitted}
+          />
+        )
       ) : (
         <main className="map-wrapper">
           <MapContainer

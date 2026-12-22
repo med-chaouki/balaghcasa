@@ -17,6 +17,7 @@ const VALID_STATUSES = [
 ]
 
 const OPEN_STATUSES = ['new', 'acknowledged', 'in_progress']
+const HIDDEN_PUBLIC_STATUSES = ['rejected', 'duplicate']
 const NEARBY_RADIUS_METERS = 30
 const DEFAULT_LIMIT = 500
 const MAX_LIMIT = 1000
@@ -288,7 +289,8 @@ router.get('/reports', async (req, res, next) => {
     }
 
     const conditions = []
-    const params = []
+    const params = [HIDDEN_PUBLIC_STATUSES]
+    conditions.push(`r.status <> ALL($1::text[])`)
 
     if (bboxResult.value) {
       const [minLng, minLat, maxLng, maxLat] = bboxResult.value
